@@ -233,21 +233,30 @@ class DashboardViewModel @Inject constructor(
         }
     }
 
+    private fun appLifetimeScope(): kotlinx.coroutines.CoroutineScope = runCatching {
+        dagger.hilt.android.EntryPointAccessors
+            .fromApplication(context.applicationContext, com.uoai.provider.di.ProviderAppEntryPoint::class.java)
+            .appScope()
+    }.getOrElse { viewModelScope }
+
     fun startServer() = ProviderService.start(context)
-    fun stopServer() = ProviderService.stop(context)
+    fun stopServer() = ProviderService.stopServerOnly(context)
 
     fun load() {
         val cfg = settingsRepo.settings.value.toLoadConfig()
-        viewModelScope.launch(dispatchers.io) { manager.load(cfg) }
+        ProviderService.ensureModelHosted(context)
+        appLifetimeScope().launch(dispatchers.io) { manager.load(cfg) }
     }
 
     fun reloadModel() {
         val cfg = settingsRepo.settings.value.toLoadConfig()
-        viewModelScope.launch(dispatchers.io) { manager.reload(cfg) }
+        ProviderService.ensureModelHosted(context)
+        appLifetimeScope().launch(dispatchers.io) { manager.reload(cfg) }
     }
 
     fun unload() {
-        viewModelScope.launch(dispatchers.io) { manager.unload() }
+        ProviderService.markModelUnloadRequested(context)
+        appLifetimeScope().launch(dispatchers.io) { manager.unload() }
     }
 
     fun deleteModel() {

@@ -27,6 +27,7 @@ import com.uoai.clients.ClientRepository
 import com.uoai.core.common.DefaultDispatcherProvider
 import com.uoai.core.common.DispatcherProvider
 import com.uoai.core.database.AppDatabase
+import com.uoai.core.database.ChatDao
 import com.uoai.core.resources.AndroidDeviceResourceMonitor
 import com.uoai.core.resources.ComputeResourceCoordinator
 import com.uoai.core.resources.DeviceResourceMonitor
@@ -72,6 +73,12 @@ import javax.inject.Singleton
 
 @Qualifier annotation class AppScope
 
+@dagger.hilt.EntryPoint
+@InstallIn(SingletonComponent::class)
+interface ProviderAppEntryPoint {
+    @AppScope fun appScope(): CoroutineScope
+}
+
 /** Everything here is a singleton: one LLM runtime, one ASR runtime, one coordinator, one database per process. */
 @Module
 @InstallIn(SingletonComponent::class)
@@ -80,7 +87,10 @@ object AppModule {
     @Provides @Singleton @AppScope fun scope(): CoroutineScope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
     @Provides @Singleton fun vault(@ApplicationContext c: Context) = SecretVault(c)
     @Provides @Singleton fun db(@ApplicationContext c: Context): AppDatabase =
-        Room.databaseBuilder(c, AppDatabase::class.java, "uoai.db").build()
+        Room.databaseBuilder(c, AppDatabase::class.java, "uoai.db")
+            .addMigrations(AppDatabase.MIGRATION_1_2)
+            .build()
+    @Provides @Singleton fun chatDao(db: AppDatabase): ChatDao = db.chatDao()
     @Provides @Singleton fun clientRepo(db: AppDatabase) = ClientRepository(db.clientDao(), db.credentialDao(), db.auditDao())
     @Provides @Singleton fun registry(r: ClientRepository): ClientRegistry = r
     @Provides @Singleton fun pluginRegistry(db: AppDatabase): PluginRegistry = PluginManager(db.pluginDao(), db.auditDao())

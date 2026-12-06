@@ -89,6 +89,7 @@ interface TtsProvider {
     val displayName: String
     val isLoaded: Boolean
     val loadedPreset: TtsModelPreset?
+    val isSynthesizing: Boolean get() = false
 
     fun capabilitiesFor(preset: TtsModelPreset): TtsProviderCapabilities = TtsProviderCapabilities(
         streaming = preset.supportsStreaming,

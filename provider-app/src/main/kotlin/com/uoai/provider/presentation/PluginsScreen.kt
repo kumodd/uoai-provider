@@ -34,25 +34,26 @@ fun PluginsTab(
     LazyColumn(
         modifier = modifier
             .fillMaxSize()
-            .padding(horizontal = 16.dp, vertical = 12.dp),
-        verticalArrangement = Arrangement.spacedBy(12.dp),
+            .padding(horizontal = 16.dp, vertical = 10.dp),
+        verticalArrangement = Arrangement.spacedBy(10.dp),
         contentPadding = PaddingValues(bottom = 16.dp),
     ) {
         items(plugins, key = { it.id }) { p ->
             SectionCard(
-                title = "${p.name} (v${p.version})",
+                title = p.name,
                 icon = Icons.Rounded.Extension,
-                subtitle = "${p.id} · Predefined safe tools",
+                subtitle = "v${p.version} · ${p.tools.size} local tools",
                 trailing = {
                     Switch(checked = p.enabled, onCheckedChange = { vm.setPluginEnabled(p.id, it) })
                 },
             ) {
-                if (p.description.isNotBlank()) {
-                    Text(p.description, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                }
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
                     StatusPill(
-                        text = if (p.enabled) "ENABLED" else "DISABLED",
+                        text = if (p.enabled) "Enabled" else "Disabled",
                         dotColor = if (p.enabled) sc.ready else sc.neutral,
                     )
                     StatusPill(text = p.adapterType, dotColor = MaterialTheme.colorScheme.primary)
@@ -63,7 +64,7 @@ fun PluginsTab(
                         color = MaterialTheme.colorScheme.surfaceContainerLow,
                         shape = RoundedCornerShape(10.dp),
                     ) {
-                        Column(Modifier.fillMaxWidth().padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Column(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 10.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                             Row(
                                 modifier = Modifier.fillMaxWidth(),
                                 horizontalArrangement = Arrangement.SpaceBetween,
@@ -73,13 +74,20 @@ fun PluginsTab(
                                     Text(t.name, style = MaterialTheme.typography.titleSmall.copy(fontFamily = FontFamily.Monospace))
                                     Text(t.description, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                                 }
-                                Checkbox(checked = t.enabled, onCheckedChange = { vm.setToolEnabled(t.id, it) })
-                            }
-                            TextButton(
-                                onClick = { showSchema = !showSchema },
-                                contentPadding = PaddingValues(horizontal = 4.dp, vertical = 0.dp),
-                            ) {
-                                Text(if (showSchema) "Hide Input Schema" else "Inspect Input Schema")
+                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                    IconButton(
+                                        onClick = { showSchema = !showSchema },
+                                        modifier = Modifier.size(32.dp),
+                                    ) {
+                                        Icon(
+                                            if (showSchema) Icons.Rounded.ExpandLess else Icons.Rounded.Code,
+                                            contentDescription = if (showSchema) "Hide schema" else "Inspect schema",
+                                            tint = MaterialTheme.colorScheme.primary,
+                                            modifier = Modifier.size(18.dp),
+                                        )
+                                    }
+                                    Checkbox(checked = t.enabled, onCheckedChange = { vm.setToolEnabled(t.id, it) })
+                                }
                             }
                             AnimatedVisibility(visible = showSchema) {
                                 Text(
@@ -96,12 +104,12 @@ fun PluginsTab(
 
         item {
             SectionCard(
-                title = "Security & Audit Trail",
+                title = "Audit Trail",
                 icon = Icons.Rounded.VerifiedUser,
-                subtitle = "Latest ${logs.size} privileged actions",
+                subtitle = if (logs.isEmpty()) "No privileged events yet" else "Latest ${logs.size} privileged actions",
             ) {
                 if (logs.isEmpty()) {
-                    Text("No audit events recorded yet.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    Text("All tool calls and permission checks are logged here.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 } else {
                     Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                         logs.forEach { l ->

@@ -35,11 +35,34 @@ class ModelManager(
      * The spec's state set has no "installed but not loaded" state, so that condition is represented as
      * NOT_INSTALLED with a non-null [ModelStatus.model]. Use [isInstalled] for the distinction.
      */
-    private fun initialStatus() = ModelStatus(ModelState.NOT_INSTALLED, repository.installed())
+    private fun initialStatus(): ModelStatus {
+        val installedFile = repository.installedFile()
+        val caps = installedFile?.let { runCatching { runtime.inspectCapabilities(it.absolutePath) }.getOrNull() }
+            ?: ModelCapabilities()
+        return ModelStatus(
+            state = ModelState.NOT_INSTALLED,
+            model = repository.installed(),
+            supportsAudioInput = false,
+            capabilities = caps,
+        )
+    }
 
     val isInstalled: Boolean get() = repository.installedFile() != null
     fun installedInfo(): ModelInfo? = repository.installed()
     fun listLocalModels(): List<ModelInfo> = repository.listLocalModels()
+
+    fun inspectCapabilitiesForFile(fileNameOrPath: String): ModelCapabilities {
+        val candidate = File(fileNameOrPath).takeIf { it.isFile }
+            ?: File(repository.modelsDir(), fileNameOrPath).takeIf { it.isFile }
+            ?: return ModelCapabilities()
+        return runCatching { runtime.inspectCapabilities(candidate.absolutePath) }.getOrDefault(ModelCapabilities())
+    }
+
+    private fun resolveCapabilities(): ModelCapabilities = when {
+        runtime.isLoaded -> runtime.activeCapabilities
+        else -> repository.installedFile()?.let { runCatching { runtime.inspectCapabilities(it.absolutePath) }.getOrNull() }
+            ?: ModelCapabilities()
+    }
 
     private fun idleOrReadyState(): ModelState =
         if (runtime.isLoaded) ModelState.READY else ModelState.NOT_INSTALLED
@@ -49,16 +72,20 @@ class ModelManager(
         error: String? = null,
         progress: Float? = null,
         downloadingFile: String? = if (state == ModelState.DOWNLOADING) _status.value.downloadingFileName else null,
-    ) = _status.update {
-        it.copy(
-            state = state,
-            errorMessage = error,
-            loadProgress = progress,
-            model = repository.installed() ?: it.model,
-            loadedConfig = runtime.loadedConfig,
-            supportsAudioInput = runtime.supportsAudioInput,
-            downloadingFileName = downloadingFile,
-        )
+    ) {
+        val caps = resolveCapabilities()
+        _status.update {
+            it.copy(
+                state = state,
+                errorMessage = error,
+                loadProgress = progress,
+                model = repository.installed() ?: it.model,
+                loadedConfig = runtime.loadedConfig,
+                supportsAudioInput = runtime.supportsAudioInput,
+                capabilities = caps,
+                downloadingFileName = downloadingFile,
+            )
+        }
     }
 
     /** Cancels any active model download or local import before completion. */
@@ -150,7 +177,15 @@ class ModelManager(
         }
         val selected = repository.selectInstalled(nameOrFile)
             ?: return@withLock set(ModelState.ERROR, "Model '$nameOrFile' not found in local storage")
-        _status.value = ModelStatus(ModelState.NOT_INSTALLED, selected, loadedConfig = null)
+        val caps = repository.installedFile()?.let { runCatching { runtime.inspectCapabilities(it.absolutePath) }.getOrNull() }
+            ?: ModelCapabilities()
+        _status.value = ModelStatus(
+            state = ModelState.NOT_INSTALLED,
+            model = selected,
+            loadedConfig = null,
+            supportsAudioInput = false,
+            capabilities = caps,
+        )
     }
 
     suspend fun load(config: RuntimeLoadConfig? = null) = lock.withLock {

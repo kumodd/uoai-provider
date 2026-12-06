@@ -14,6 +14,29 @@ data class ModelInfo(
     val fileSizeBytes: Long?,
 )
 
+/** Explicit runtime-verified input modalities and safety guards for the active or selected model. */
+data class ModelCapabilities(
+    val text: Boolean = true,
+    val documentContext: Boolean = true,
+    val vision: Boolean = false,
+    val audio: Boolean = false,
+    val video: Boolean = false,
+    val isGemma4: Boolean = false,
+    val maxVisionFrames: Int = 0,
+    val nativeMetadataVerified: Boolean = false,
+    val videoUnsupportedReason: String? = null,
+    val visionUnsupportedReason: String? = null,
+    val audioUnsupportedReason: String? = null,
+) {
+    fun summaryLabel(): String = buildList {
+        add("Text")
+        if (documentContext) add("Docs")
+        if (vision) add("Images")
+        if (audio) add("Audio")
+        if (video) add("Video")
+    }.joinToString(" · ")
+}
+
 /** Observable snapshot of the model manager. */
 data class ModelStatus(
     val state: ModelState = ModelState.NOT_INSTALLED,
@@ -22,5 +45,6 @@ data class ModelStatus(
     val errorMessage: String? = null,
     val loadedConfig: RuntimeLoadConfig? = null,
     val supportsAudioInput: Boolean = false,
+    val capabilities: ModelCapabilities = ModelCapabilities(),
     val downloadingFileName: String? = null,
 )

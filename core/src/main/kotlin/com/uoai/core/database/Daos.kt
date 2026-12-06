@@ -5,6 +5,7 @@ import androidx.room.Insert
 import androidx.room.OnConflictStrategy
 import androidx.room.Query
 import androidx.room.Update
+import androidx.room.Upsert
 import kotlinx.coroutines.flow.Flow
 
 data class ClientUsageRow(
@@ -88,4 +89,34 @@ interface PermissionDao {
     @Insert(onConflict = OnConflictStrategy.REPLACE) suspend fun upsert(p: PermissionEntity)
     @Query("SELECT * FROM permissions WHERE client_id = :clientId") suspend fun forClient(clientId: String): List<PermissionEntity>
     @Query("SELECT * FROM permissions") fun observeAll(): Flow<List<PermissionEntity>>
+}
+
+@Dao
+interface ChatDao {
+    @Query("SELECT * FROM chat_sessions ORDER BY updated_at DESC")
+    fun observeSessions(): Flow<List<ChatSessionEntity>>
+
+    @Query("SELECT * FROM chat_messages WHERE session_id = :sessionId ORDER BY order_index ASC, created_at ASC")
+    fun observeMessages(sessionId: String): Flow<List<ChatMessageEntity>>
+
+    @Query("SELECT * FROM chat_messages WHERE session_id = :sessionId ORDER BY order_index ASC, created_at ASC")
+    suspend fun messagesForSession(sessionId: String): List<ChatMessageEntity>
+
+    @Upsert
+    suspend fun upsertSession(session: ChatSessionEntity)
+
+    @Upsert
+    suspend fun upsertMessage(message: ChatMessageEntity)
+
+    @Query("UPDATE chat_sessions SET title = :title, updated_at = :updatedAt WHERE id = :sessionId")
+    suspend fun renameSession(sessionId: String, title: String, updatedAt: Long)
+
+    @Query("DELETE FROM chat_sessions WHERE id = :sessionId")
+    suspend fun deleteSession(sessionId: String)
+
+    @Query("DELETE FROM chat_messages WHERE session_id = :sessionId")
+    suspend fun clearMessages(sessionId: String)
+
+    @Query("DELETE FROM chat_messages WHERE session_id = :sessionId AND order_index >= :fromOrderIndex")
+    suspend fun deleteMessagesFrom(sessionId: String, fromOrderIndex: Long)
 }

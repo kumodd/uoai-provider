@@ -108,3 +108,32 @@ data class AuditLogEntity(
     @ColumnInfo(name = "details_json") val detailsJson: String?,
     @ColumnInfo(name = "created_at") val createdAt: Long,
 )
+
+@Entity(tableName = "chat_sessions", indices = [Index("updated_at")])
+data class ChatSessionEntity(
+    @PrimaryKey val id: String,
+    val title: String,
+    @ColumnInfo(name = "system_prompt") val systemPrompt: String = "",
+    @ColumnInfo(name = "model_id") val modelId: String? = null,
+    @ColumnInfo(name = "created_at") val createdAt: Long,
+    @ColumnInfo(name = "updated_at") val updatedAt: Long,
+)
+
+@Entity(
+    tableName = "chat_messages",
+    foreignKeys = [ForeignKey(ChatSessionEntity::class, ["id"], ["session_id"], onDelete = ForeignKey.CASCADE)],
+    indices = [Index("session_id"), Index("order_index")],
+)
+data class ChatMessageEntity(
+    @PrimaryKey val id: String,
+    @ColumnInfo(name = "session_id") val sessionId: String,
+    val role: String,
+    val content: String,
+    @ColumnInfo(name = "attachments_json") val attachmentsJson: String? = null,
+    @ColumnInfo(name = "model_name") val modelName: String? = null,
+    @ColumnInfo(name = "elapsed_ms") val elapsedMs: Long? = null,
+    @ColumnInfo(name = "tokens_per_sec") val tokensPerSec: Float? = null,
+    @ColumnInfo(name = "is_edited") val isEdited: Boolean = false,
+    @ColumnInfo(name = "order_index") val orderIndex: Long,
+    @ColumnInfo(name = "created_at") val createdAt: Long,
+)

@@ -127,11 +127,12 @@ class DefaultInferenceEngine(
             try {
                 check(runtime.isLoaded) { "Model not loaded" }
                 val audio = t.request.audioWavBytes
+                val images = t.request.images
                 val execute: suspend () -> Unit = {
-                    val stream = if (audio != null) {
-                        runtime.generateWithAudio(t.request.messages, audio, t.request.params)
-                    } else {
-                        runtime.generateMessages(t.request.messages, t.request.params)
+                    val stream = when {
+                        images.isNotEmpty() || audio != null ->
+                            runtime.generateMultimodal(t.request.messages, images, audio, t.request.params)
+                        else -> runtime.generateMessages(t.request.messages, t.request.params)
                     }
                     stream.collect { t.channel.trySend(it) }
                 }

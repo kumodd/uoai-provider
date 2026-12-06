@@ -14,8 +14,22 @@ import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicLong
 
 /**
+ * Observable playback progress state supporting play, pause, resume, and stop in chat & settings UIs.
+ */
+data class TtsPlaybackState(
+    val activeId: String? = null,
+    val isPlaying: Boolean = false,
+    val isPaused: Boolean = false,
+    val positionMs: Long = 0L,
+    val durationMs: Long = 0L,
+) {
+    val progress: Float
+        get() = if (durationMs > 0L) (positionMs.toFloat() / durationMs.toFloat()).coerceIn(0f, 1f) else 0f
+}
+
+/**
  * Real-time Android `AudioTrack` PCM player supporting incremental chunk streaming during generation,
- * full replay of generated waveforms without trimming buffered tails, and offline sample previews.
+ * pause/resume & progress tracking, full waveform replay without trimming buffered tails, and asset previews.
  */
 class TtsAudioPlayer {
     private val lock = Any()
@@ -23,15 +37,21 @@ class TtsAudioPlayer {
     private var mediaPlayer: MediaPlayer? = null
     private var activeSampleRate: Int = 0
     private val playingFlag = AtomicBoolean(false)
+    private val pausedFlag = AtomicBoolean(false)
     private val writtenFrames = AtomicLong(0L)
+    @Volatile private var activePlaybackId: String? = null
+    @Volatile private var expectedDurationMs: Long = 0L
 
     private val _isPlaying = MutableStateFlow(false)
     val isPlaying: StateFlow<Boolean> = _isPlaying.asStateFlow()
 
+    private val _playbackState = MutableStateFlow(TtsPlaybackState())
+    val playbackState: StateFlow<TtsPlaybackState> = _playbackState.asStateFlow()
+
     private val _playingSamplePath = MutableStateFlow<String?>(null)
     val playingSamplePath: StateFlow<String?> = _playingSamplePath.asStateFlow()
 
-    fun beginStream(sampleRateHz: Int) {
+    fun beginStream(sampleRateHz: Int, playbackId: String? = null, totalDurationMs: Long = 0L) {
         synchronized(lock) {
             stopLocked()
             val minBuf = AudioTrack.getMinBufferSize(
@@ -58,9 +78,19 @@ class TtsAudioPlayer {
                 .build()
             track = audioTrack
             activeSampleRate = sampleRateHz
+            activePlaybackId = playbackId
+            expectedDurationMs = totalDurationMs
             writtenFrames.set(0L)
+            pausedFlag.set(false)
             playingFlag.set(true)
             _isPlaying.value = true
+            _playbackState.value = TtsPlaybackState(
+                activeId = playbackId,
+                isPlaying = true,
+                isPaused = false,
+                positionMs = 0L,
+                durationMs = totalDurationMs,
+            )
             audioTrack.play()
         }
     }
@@ -69,17 +99,63 @@ class TtsAudioPlayer {
         if (!playingFlag.get() || samples.isEmpty()) return
         val current = synchronized(lock) { track } ?: return
         writeAllSamples(current, samples)
+        updatePlaybackProgress(current)
     }
 
     private fun writeAllSamples(audioTrack: AudioTrack, samples: FloatArray) {
         var offset = 0
         while (playingFlag.get() && offset < samples.size) {
+            if (pausedFlag.get()) {
+                updatePlaybackProgress(audioTrack)
+                runCatching { Thread.sleep(25L) }
+                continue
+            }
             val written = runCatching {
                 audioTrack.write(samples, offset, samples.size - offset, AudioTrack.WRITE_BLOCKING)
             }.getOrDefault(-1)
             if (written <= 0) break
             offset += written
             writtenFrames.addAndGet(written.toLong())
+            updatePlaybackProgress(audioTrack)
+        }
+    }
+
+    private fun updatePlaybackProgress(audioTrack: AudioTrack) {
+        val id = activePlaybackId ?: return
+        val rate = activeSampleRate.takeIf { it > 0 } ?: 22_050
+        val head = (audioTrack.playbackHeadPosition.toLong() and 0xFFFFFFFFL)
+        val posMs = (head * 1000L) / rate
+        val dur = expectedDurationMs.takeIf { it > 0L } ?: ((writtenFrames.get() * 1000L) / rate)
+        val paused = pausedFlag.get()
+        val playing = playingFlag.get() && !paused
+        _playbackState.value = TtsPlaybackState(
+            activeId = id,
+            isPlaying = playing,
+            isPaused = paused,
+            positionMs = if (dur > 0L) posMs.coerceAtMost(dur) else posMs,
+            durationMs = dur,
+        )
+    }
+
+    fun pause() {
+        synchronized(lock) {
+            val current = track ?: return
+            if (!playingFlag.get() || pausedFlag.get()) return
+            pausedFlag.set(true)
+            runCatching { current.pause() }
+            _isPlaying.value = false
+            updatePlaybackProgress(current)
+        }
+    }
+
+    fun resume() {
+        synchronized(lock) {
+            val current = track ?: return
+            if (!playingFlag.get() || !pausedFlag.get()) return
+            pausedFlag.set(false)
+            runCatching { current.play() }
+            _isPlaying.value = true
+            updatePlaybackProgress(current)
         }
     }
 
@@ -113,18 +189,28 @@ class TtsAudioPlayer {
                     headBeforePad = headBeforePad,
                     sampleRateHz = sampleRate,
                 )
-                val drainStartMs = SystemClock.elapsedRealtime()
+                var activeElapsedMs = 0L
+                var lastTickMs = SystemClock.elapsedRealtime()
 
                 while (playingFlag.get()) {
-                    val elapsedMs = SystemClock.elapsedRealtime() - drainStartMs
+                    val now = SystemClock.elapsedRealtime()
+                    val delta = (now - lastTickMs).coerceAtLeast(0L)
+                    lastTickMs = now
+                    if (pausedFlag.get()) {
+                        updatePlaybackProgress(current)
+                        runCatching { Thread.sleep(25L) }
+                        continue
+                    }
+                    activeElapsedMs += delta
+                    updatePlaybackProgress(current)
                     val head = (current.playbackHeadPosition.toLong() and 0xFFFFFFFFL)
-                    if (head >= totalFrames && elapsedMs >= bounds.minSpeechRemainingMs) {
+                    if (head >= totalFrames && activeElapsedMs >= bounds.minSpeechRemainingMs) {
                         break
                     }
-                    if (elapsedMs >= bounds.maxWaitMs) {
+                    if (activeElapsedMs >= bounds.maxWaitMs) {
                         break
                     }
-                    if (current.playState != AudioTrack.PLAYSTATE_PLAYING && elapsedMs >= bounds.minTotalRemainingMs) {
+                    if (current.playState != AudioTrack.PLAYSTATE_PLAYING && activeElapsedMs >= bounds.minTotalRemainingMs) {
                         break
                     }
                     try {
@@ -139,7 +225,11 @@ class TtsAudioPlayer {
                 if (track === current) {
                     track = null
                     playingFlag.set(false)
+                    pausedFlag.set(false)
+                    activePlaybackId = null
+                    expectedDurationMs = 0L
                     _isPlaying.value = false
+                    _playbackState.value = TtsPlaybackState()
                 }
             }
             runCatching {
@@ -153,13 +243,22 @@ class TtsAudioPlayer {
         }
     }
 
-    fun playAll(samples: FloatArray, sampleRateHz: Int) {
+    fun playAll(samples: FloatArray, sampleRateHz: Int) =
+        playClip(playbackId = null, samples = samples, sampleRateHz = sampleRateHz)
+
+    fun playClip(playbackId: String?, samples: FloatArray, sampleRateHz: Int) {
         if (samples.isEmpty()) return
-        beginStream(sampleRateHz)
+        val durMs = (samples.size.toLong() * 1000L) / sampleRateHz.coerceAtLeast(8_000)
+        beginStream(sampleRateHz, playbackId = playbackId, totalDurationMs = durMs)
         try {
             var offset = 0
-            val block = (sampleRateHz / 4).coerceAtLeast(2048)
+            val block = (sampleRateHz / 12).coerceAtLeast(1024)
             while (playingFlag.get() && offset < samples.size) {
+                if (pausedFlag.get()) {
+                    synchronized(lock) { track }?.let(::updatePlaybackProgress)
+                    runCatching { Thread.sleep(25L) }
+                    continue
+                }
                 val end = minOf(offset + block, samples.size)
                 writeChunk(samples.copyOfRange(offset, end))
                 offset = end
@@ -248,7 +347,11 @@ class TtsAudioPlayer {
 
     private fun stopLocked() {
         playingFlag.set(false)
+        pausedFlag.set(false)
+        activePlaybackId = null
+        expectedDurationMs = 0L
         _isPlaying.value = false
+        _playbackState.value = TtsPlaybackState()
         _playingSamplePath.value = null
         val t = track
         track = null

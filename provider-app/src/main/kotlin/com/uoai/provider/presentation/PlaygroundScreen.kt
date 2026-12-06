@@ -43,333 +43,9 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.launch
 import java.util.Locale
 
-private enum class PlaygroundMode(val label: String, val icon: ImageVector) {
-    LLM("LLM Chat", Icons.Rounded.AutoAwesome),
-    ASR("Voice & Speech", Icons.Rounded.Mic),
-}
-
-@OptIn(ExperimentalLayoutApi::class, ExperimentalMaterial3Api::class)
-@Composable
-fun PlaygroundTab(
-    state: DashboardUiState,
-    asrState: SpeechSettingsUiState = SpeechSettingsUiState(),
-    liveMeterFlow: StateFlow<LiveRecordingMeter> = remember { MutableStateFlow(LiveRecordingMeter()) },
-    onLoadModel: () -> Unit,
-    onRunTest: (prompt: String, systemPrompt: String?, maxTokensOverride: Int?, tempOverride: Float?) -> Unit,
-    onCancelTest: () -> Unit,
-    onClearTest: () -> Unit,
-    onLoadAsrModel: () -> Unit = {},
-    onDownloadHinglishModel: (AsrEngineKind) -> Unit = {},
-    onCancelHinglishDownload: () -> Unit = {},
-    onUpdateOutputScript: (AsrOutputScript) -> Unit = {},
-    onStartEngineRecording: (language: String, engine: VoiceCaptureEngine) -> Unit = { _, _ -> },
-    onStopRecordingAndTranscribe: (language: String) -> Unit = {},
-    onDiscardRecording: () -> Unit = {},
-    onPickAudioForEngine: (language: String, engine: VoiceCaptureEngine) -> Unit = { _, _ -> },
-    onCancelAsrTest: () -> Unit = {},
-    onClearAsrTest: () -> Unit = {},
-    onUnlockAsrLanguage: () -> Unit = {},
-    onToggleAutoEnhance: (Boolean) -> Unit = {},
-    onEnhanceTranscript: () -> Unit = {},
-    onCancelEnhance: () -> Unit = {},
-    onToggleCompareEngine: (AsrEngineKind) -> Unit = {},
-    onUpdateCompareGroundTruth: (String) -> Unit = {},
-    modifier: Modifier = Modifier,
-) {
-    val sc = ProviderThemeDefaults.statusColors
-    @Suppress("DEPRECATION")
-    val clipboard = LocalClipboardManager.current
-
-    var mode by remember { mutableStateOf(PlaygroundMode.LLM) }
-    var asrLang by remember { mutableStateOf("en,hi") }
-
-    var showLlmOptions by remember { mutableStateOf(false) }
-    var systemPrompt by remember { mutableStateOf("You are a concise, accurate offline assistant.") }
-    var useSystemPrompt by remember { mutableStateOf(false) }
-    var prompt by remember { mutableStateOf("Explain on-device AI in 3 concise bullet points.") }
-    var selectedMaxTokens by remember { mutableStateOf<Int?>(null) }
-
-    val llmReady = state.model.state == ModelState.READY || state.model.state == ModelState.GENERATING
-    val llmCanRun = state.model.state == ModelState.READY
-    val llmBusy = state.model.state in setOf(ModelState.LOADING, ModelState.DOWNLOADING, ModelState.VERIFYING, ModelState.UNLOADING)
-    val activeCtx = state.model.loadedConfig?.contextWindowTokens ?: state.settings.contextWindowTokens
-    val effectiveMaxOut = selectedMaxTokens ?: state.settings.maxOutputTokens
-
-    Column(modifier = modifier.fillMaxSize()) {
-        SingleChoiceSegmentedButtonRow(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 16.dp, vertical = 8.dp),
-        ) {
-            val modes = PlaygroundMode.entries
-            modes.forEachIndexed { idx, m ->
-                SegmentedButton(
-                    selected = mode == m,
-                    onClick = { mode = m },
-                    shape = SegmentedButtonDefaults.itemShape(index = idx, count = modes.size),
-                    icon = {
-                        SegmentedButtonDefaults.Icon(active = mode == m) {
-                            Icon(m.icon, contentDescription = null, modifier = Modifier.padding(1.dp))
-                        }
-                    },
-                ) {
-                    Text(m.label, maxLines = 1)
-                }
-            }
-        }
-
-        if (mode == PlaygroundMode.ASR) {
-            VoicePlaygroundContent(
-                state = state,
-                asrState = asrState,
-                liveMeterFlow = liveMeterFlow,
-                asrLang = asrLang,
-                llmReady = llmReady,
-                llmBusy = llmBusy,
-                onSelectLanguage = { asrLang = it },
-                onLoadModel = onLoadModel,
-                onLoadAsrModel = onLoadAsrModel,
-                onDownloadHinglishModel = onDownloadHinglishModel,
-                onCancelHinglishDownload = onCancelHinglishDownload,
-                onUpdateOutputScript = onUpdateOutputScript,
-                onStartEngineRecording = onStartEngineRecording,
-                onStopRecordingAndTranscribe = onStopRecordingAndTranscribe,
-                onDiscardRecording = onDiscardRecording,
-                onPickAudioForEngine = onPickAudioForEngine,
-                onCancelAsrTest = onCancelAsrTest,
-                onClearAsrTest = onClearAsrTest,
-                onUnlockAsrLanguage = onUnlockAsrLanguage,
-                onToggleAutoEnhance = onToggleAutoEnhance,
-                onEnhanceTranscript = onEnhanceTranscript,
-                onCancelEnhance = onCancelEnhance,
-                onToggleCompareEngine = onToggleCompareEngine,
-                onUpdateCompareGroundTruth = onUpdateCompareGroundTruth,
-                onCopy = { clipboard.setText(AnnotatedString(it)) },
-                modifier = Modifier.weight(1f).fillMaxWidth(),
-            )
-            return@Column
-        }
-
-        // ---- LLM Playground (Clean 2-card layout + collapsible options + Markdown output) ----
-        Column(
-            modifier = Modifier
-                .weight(1f)
-                .fillMaxWidth()
-                .verticalScroll(rememberScrollState())
-                .padding(horizontal = 16.dp, vertical = 4.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp),
-        ) {
-            Surface(
-                color = MaterialTheme.colorScheme.surface,
-                shape = MaterialTheme.shapes.medium,
-                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-                modifier = Modifier.fillMaxWidth(),
-            ) {
-                Row(
-                    modifier = Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 10.dp),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                        Text(
-                            text = state.model.model?.name ?: "No LLM Installed",
-                            style = MaterialTheme.typography.titleSmall,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                        )
-                        Text(
-                            text = if (llmReady) "Ready · ${formatTokenShort(activeCtx)} ctx · max ${formatTokenShort(effectiveMaxOut)}"
-                            else if (state.modelInstalled) "Installed — tap Load to test"
-                            else "Download a model in Models -> LLM",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
-                    }
-                    Spacer(Modifier.width(8.dp))
-                    if (llmReady) {
-                        StatusPill("READY", sc.ready)
-                    } else if (state.modelInstalled) {
-                        FilledTonalButton(
-                            onClick = onLoadModel,
-                            enabled = !llmBusy,
-                            contentPadding = PaddingValues(horizontal = 14.dp, vertical = 6.dp),
-                            modifier = Modifier.height(34.dp),
-                        ) {
-                            Text(if (llmBusy) "Loading…" else "Load", style = MaterialTheme.typography.labelLarge)
-                        }
-                    } else {
-                        StatusPill("UNINSTALLED", sc.neutral)
-                    }
-                }
-            }
-
-            OutlinedCard(
-                modifier = Modifier.fillMaxWidth(),
-                shape = MaterialTheme.shapes.medium,
-                colors = CardDefaults.outlinedCardColors(containerColor = MaterialTheme.colorScheme.surface),
-                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-            ) {
-                Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    OutlinedTextField(
-                        value = prompt,
-                        onValueChange = { prompt = it },
-                        placeholder = { Text("Ask anything offline…") },
-                        minLines = 3,
-                        maxLines = 6,
-                        modifier = Modifier.fillMaxWidth(),
-                    )
-
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        TextButton(
-                            onClick = { showLlmOptions = !showLlmOptions },
-                            contentPadding = PaddingValues(horizontal = 8.dp),
-                        ) {
-                            Icon(
-                                if (showLlmOptions) Icons.Rounded.ExpandLess else Icons.Rounded.Tune,
-                                contentDescription = null,
-                                modifier = Modifier.size(16.dp),
-                            )
-                            Spacer(Modifier.width(4.dp))
-                            Text(if (showLlmOptions) "Hide Options" else "Options")
-                        }
-
-                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-                            if (state.testRunning) {
-                                FilledTonalButton(
-                                    onClick = onCancelTest,
-                                    colors = ButtonDefaults.filledTonalButtonColors(
-                                        containerColor = sc.errorContainer,
-                                        contentColor = sc.error,
-                                    ),
-                                ) {
-                                    Icon(Icons.Rounded.Stop, null, Modifier.size(18.dp))
-                                    Spacer(Modifier.width(4.dp))
-                                    Text("Stop")
-                                }
-                            } else {
-                                if (state.testOutput.isNotEmpty()) {
-                                    IconButton(onClick = onClearTest) {
-                                        Icon(Icons.Rounded.DeleteSweep, contentDescription = "Clear output")
-                                    }
-                                }
-                                Button(
-                                    onClick = {
-                                        onRunTest(prompt, if (useSystemPrompt) systemPrompt else null, effectiveMaxOut, null)
-                                    },
-                                    enabled = llmCanRun && prompt.isNotBlank(),
-                                ) {
-                                    Icon(Icons.Rounded.PlayArrow, null, Modifier.size(18.dp))
-                                    Spacer(Modifier.width(4.dp))
-                                    Text("Run")
-                                }
-                            }
-                        }
-                    }
-
-                    AnimatedVisibility(visible = showLlmOptions) {
-                        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.SpaceBetween,
-                                verticalAlignment = Alignment.CenterVertically,
-                            ) {
-                                Text("System Prompt", style = MaterialTheme.typography.labelLarge)
-                                Switch(checked = useSystemPrompt, onCheckedChange = { useSystemPrompt = it })
-                            }
-                            AnimatedVisibility(visible = useSystemPrompt) {
-                                OutlinedTextField(
-                                    value = systemPrompt,
-                                    onValueChange = { systemPrompt = it },
-                                    label = { Text("System instruction") },
-                                    minLines = 2,
-                                    maxLines = 4,
-                                    modifier = Modifier.fillMaxWidth(),
-                                )
-                            }
-                            Text("Max Output Override", style = MaterialTheme.typography.labelLarge)
-                            FlowRow(
-                                horizontalArrangement = Arrangement.spacedBy(6.dp),
-                                verticalArrangement = Arrangement.spacedBy(4.dp),
-                            ) {
-                                FilterChip(
-                                    selected = selectedMaxTokens == null,
-                                    onClick = { selectedMaxTokens = null },
-                                    label = { Text("Default (${formatTokenShort(state.settings.maxOutputTokens)})") },
-                                )
-                                listOf(256, 1024, 4096, 8192, 32768).forEach { cap ->
-                                    FilterChip(
-                                        selected = selectedMaxTokens == cap,
-                                        onClick = { selectedMaxTokens = cap },
-                                        label = { Text(formatTokenShort(cap)) },
-                                    )
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-
-            if (state.testRunning || state.testOutput.isNotEmpty()) {
-                OutlinedCard(
-                    modifier = Modifier.fillMaxWidth(),
-                    shape = MaterialTheme.shapes.medium,
-                    colors = CardDefaults.outlinedCardColors(containerColor = MaterialTheme.colorScheme.surface),
-                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-                ) {
-                    Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically,
-                        ) {
-                            Column(Modifier.weight(1f)) {
-                                Text("Response", style = MaterialTheme.typography.titleSmall)
-                                Text(
-                                    text = buildString {
-                                        if (state.testRunning) append("Streaming…")
-                                        else if (state.testElapsedMs != null) append(String.format(Locale.US, "%.2fs", state.testElapsedMs / 1000f))
-                                        if (state.testChunks > 0) {
-                                            append(" · ${state.testChunks} chunks")
-                                            state.testTokensPerSec?.let { append(String.format(Locale.US, " (%.1f/s)", it)) }
-                                        }
-                                    },
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                )
-                            }
-                            if (state.testOutput.isNotEmpty()) {
-                                IconButton(onClick = { clipboard.setText(AnnotatedString(state.testOutput)) }) {
-                                    Icon(Icons.Rounded.ContentCopy, contentDescription = "Copy response")
-                                }
-                            }
-                        }
-
-                        if (state.testRunning) {
-                            LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
-                        }
-
-                        if (state.testOutput.isNotEmpty()) {
-                            MarkdownText(
-                                markdown = state.testOutput,
-                                modifier = Modifier.fillMaxWidth(),
-                            )
-                        }
-                    }
-                }
-            }
-            Spacer(Modifier.height(12.dp))
-        }
-    }
-}
-
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun VoicePlaygroundContent(
+fun VoicePlaygroundContent(
     state: DashboardUiState,
     asrState: SpeechSettingsUiState,
     liveMeterFlow: StateFlow<LiveRecordingMeter>,
@@ -395,6 +71,8 @@ private fun VoicePlaygroundContent(
     onToggleCompareEngine: (AsrEngineKind) -> Unit,
     onUpdateCompareGroundTruth: (String) -> Unit,
     onCopy: (String) -> Unit,
+    onOpenAsrSettings: () -> Unit = {},
+    onOpenLlmModels: () -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
     val sc = ProviderThemeDefaults.statusColors
@@ -524,7 +202,7 @@ private fun VoicePlaygroundContent(
                                         asrSt.isLoaded -> "${asrSt.activePreset.profile.displayName} · Loaded & ready"
                                         asrSt.isSelectedInstalled && asrState.settings.autoLoadOnRequest -> "Installed · auto-loads on capture"
                                         asrSt.isSelectedInstalled -> "Installed — tap Load to test"
-                                        else -> "Download in Models -> Speech (ASR)"
+                                        else -> "Tap Get to download in ASR Engines"
                                     },
                                     style = MaterialTheme.typography.bodySmall,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -555,7 +233,11 @@ private fun VoicePlaygroundContent(
                                 ) {
                                     Text(if (asrSt.state == AsrModelState.LOADING) "Loading…" else "Load", style = MaterialTheme.typography.labelLarge)
                                 }
-                                else -> StatusPill("UNINSTALLED", sc.neutral)
+                                else -> TextButton(
+                                    onClick = onOpenAsrSettings,
+                                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
+                                    modifier = Modifier.height(32.dp),
+                                ) { Text("Get", style = MaterialTheme.typography.labelLarge) }
                             }
                         }
 
@@ -585,7 +267,7 @@ private fun VoicePlaygroundContent(
                                         llmAudioAvailable -> "Native audio ready · direct LLM transcription"
                                         llmReady -> "Text-only LLM loaded (enhances ASR)"
                                         state.modelInstalled -> "Installed · auto-loads on LLM Transcribe"
-                                        else -> "Install Gemma 4 in Models -> LLM"
+                                        else -> "Tap Get LLM to install Gemma 4 audio"
                                     },
                                     style = MaterialTheme.typography.bodySmall,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -604,7 +286,11 @@ private fun VoicePlaygroundContent(
                                 ) {
                                     Text(if (llmBusy) "Loading…" else "Load", style = MaterialTheme.typography.labelLarge)
                                 }
-                                else -> StatusPill("UNINSTALLED", sc.neutral)
+                                else -> TextButton(
+                                    onClick = onOpenLlmModels,
+                                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
+                                    modifier = Modifier.height(32.dp),
+                                ) { Text("Get LLM", style = MaterialTheme.typography.labelLarge) }
                             }
                         }
                     }

@@ -6,6 +6,19 @@ import kotlinx.coroutines.flow.StateFlow
 
 data class ChatMessage(val role: String, val content: String)
 
+data class MultimodalImageInput(
+    val bytes: ByteArray,
+    val label: String? = null,
+) {
+    override fun equals(other: Any?): Boolean {
+        if (this === other) return true
+        if (other !is MultimodalImageInput) return false
+        return bytes.contentEquals(other.bytes) && label == other.label
+    }
+
+    override fun hashCode(): Int = 31 * bytes.contentHashCode() + (label?.hashCode() ?: 0)
+}
+
 data class InferenceRequest(
     val requestId: String,
     val clientId: String,
@@ -16,6 +29,8 @@ data class InferenceRequest(
     val priority: Int = 0,
     /** Optional 16 kHz mono WAV audio clip attached to the final user turn (multimodal Gemma 4). */
     val audioWavBytes: ByteArray? = null,
+    /** Optional JPEG/PNG image frames attached to the final user turn (multimodal vision / video frames). */
+    val images: List<MultimodalImageInput> = emptyList(),
 ) {
     override fun equals(other: Any?): Boolean {
         if (this === other) return true
@@ -26,7 +41,8 @@ data class InferenceRequest(
             messages == other.messages &&
             params == other.params &&
             priority == other.priority &&
-            audioWavBytes.contentEquals(other.audioWavBytes)
+            audioWavBytes.contentEquals(other.audioWavBytes) &&
+            images == other.images
     }
 
     override fun hashCode(): Int {
@@ -37,6 +53,7 @@ data class InferenceRequest(
         result = 31 * result + params.hashCode()
         result = 31 * result + priority
         result = 31 * result + (audioWavBytes?.contentHashCode() ?: 0)
+        result = 31 * result + images.hashCode()
         return result
     }
 }

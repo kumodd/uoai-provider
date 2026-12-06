@@ -223,7 +223,7 @@ fun ModelSettingsTab(
                             Spacer(Modifier.width(6.dp))
                             Text(if (s == ModelState.LOADING) "Loading…" else "Load Model")
                         }
-                    } else {
+                    } else if (!catalogExpanded) {
                         Button(
                             onClick = { catalogExpanded = true },
                             enabled = !busy,
@@ -231,7 +231,7 @@ fun ModelSettingsTab(
                         ) {
                             Icon(Icons.Rounded.CloudDownload, null, Modifier.size(18.dp))
                             Spacer(Modifier.width(6.dp))
-                            Text("Choose Model to Download")
+                            Text("Browse Catalog")
                         }
                     }
 
@@ -467,9 +467,9 @@ fun ModelSettingsTab(
             }
         }
 
-        // 4. Collapsible Advanced Tuning (Context, Output Cap, Backend, Sampling)
+        // 4. Collapsible Inference Settings (Context, Output Cap, Backend, Sampling)
         SectionCard(
-            title = "Advanced Tuning",
+            title = "Inference Settings",
             icon = Icons.Rounded.Tune,
             subtitle = "${formatTokenShort(cfg.contextWindowTokens)} ctx · ${formatTokenShort(cfg.maxOutputTokens)} out · ${cfg.preferredBackend} · T=${String.format(Locale.US, "%.2f", cfg.temperature)}",
             trailing = {

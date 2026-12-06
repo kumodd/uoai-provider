@@ -116,8 +116,17 @@ class TtsModelManager(
                 installed = discovered,
             )
         }
-        resourceCoordinator?.registerTrimListener {
-            scope.launch { unloadIfLoaded() }
+        resourceCoordinator?.registerTrimListener { trimLevel ->
+            // 15 = TRIM_MEMORY_RUNNING_CRITICAL, 20 = TRIM_MEMORY_UI_HIDDEN (ignore UI-hide & mild trims).
+            if (trimLevel >= 15 && trimLevel != 20) {
+                scope.launch {
+                    runtimeLock.withLock {
+                        if (!provider.isSynthesizing) {
+                            unloadIfLoaded()
+                        }
+                    }
+                }
+            }
         }
     }
 

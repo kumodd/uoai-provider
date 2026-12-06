@@ -1,6 +1,8 @@
 package com.uoai.provider.presentation
 
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -61,11 +63,13 @@ fun ClientsTab(
         verticalArrangement = Arrangement.spacedBy(10.dp),
     ) {
         FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            val pendingCount = rows.count { it.client.status == ClientStatus.PENDING }
             ClientFilter.entries.forEach { f ->
+                val chipLabel = if (f == ClientFilter.PENDING && pendingCount > 0) "${f.label} ($pendingCount)" else f.label
                 FilterChip(
                     selected = filter == f,
                     onClick = { filter = f },
-                    label = { Text(f.label) },
+                    label = { Text(chipLabel) },
                 )
             }
         }
@@ -215,31 +219,68 @@ private fun ClientCard(
 
             if (c.status == ClientStatus.APPROVED || c.status == ClientStatus.DISABLED) {
                 val p = c.permissions
-                PermissionToggleRow("Chat Completions", p.chat) { vm.permissions(c, p.copy(chat = it)) }
-                PermissionToggleRow("Streaming (SSE)", p.streaming) { vm.permissions(c, p.copy(streaming = it)) }
-                PermissionToggleRow("Tool Calling", p.toolCalling) { vm.permissions(c, p.copy(toolCalling = it)) }
-                PermissionToggleRow("Speech Recognition (ASR)", p.speechToText) { vm.permissions(c, p.copy(speechToText = it)) }
-                PermissionToggleRow("ASR Model Load / Unload", p.asrModelControl) { vm.permissions(c, p.copy(asrModelControl = it)) }
-                PermissionToggleRow("Text-to-Speech (TTS)", p.textToSpeech) { vm.permissions(c, p.copy(textToSpeech = it)) }
-                PermissionToggleRow("TTS Model Load / Unload", p.ttsModelControl) { vm.permissions(c, p.copy(ttsModelControl = it)) }
+                var permsExpanded by remember(c.id) { mutableStateOf(false) }
+                Surface(
+                    color = MaterialTheme.colorScheme.surfaceContainerLow,
+                    shape = RoundedCornerShape(10.dp),
+                    modifier = Modifier.fillMaxWidth().clickable { permsExpanded = !permsExpanded },
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 10.dp),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Column(Modifier.weight(1f)) {
+                            Text("Permissions & Quotas", style = MaterialTheme.typography.labelLarge)
+                            Text(
+                                "Max ${formatTokenShort(p.maxTokens)} · P${p.priority} · " +
+                                    listOfNotNull(
+                                        "Chat".takeIf { p.chat },
+                                        "Stream".takeIf { p.streaming },
+                                        "ASR".takeIf { p.speechToText },
+                                        "TTS".takeIf { p.textToSpeech },
+                                    ).joinToString(", ").ifBlank { "No scopes enabled" },
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
+                        Icon(
+                            if (permsExpanded) Icons.Rounded.ExpandLess else Icons.Rounded.ExpandMore,
+                            contentDescription = "Toggle permissions",
+                        )
+                    }
+                }
+                AnimatedVisibility(visible = permsExpanded) {
+                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        PermissionToggleRow("Chat Completions", p.chat) { vm.permissions(c, p.copy(chat = it)) }
+                        PermissionToggleRow("Streaming (SSE)", p.streaming) { vm.permissions(c, p.copy(streaming = it)) }
+                        PermissionToggleRow("Tool Calling", p.toolCalling) { vm.permissions(c, p.copy(toolCalling = it)) }
+                        PermissionToggleRow("Speech Recognition (ASR)", p.speechToText) { vm.permissions(c, p.copy(speechToText = it)) }
+                        PermissionToggleRow("ASR Model Load / Unload", p.asrModelControl) { vm.permissions(c, p.copy(asrModelControl = it)) }
+                        PermissionToggleRow("Text-to-Speech (TTS)", p.textToSpeech) { vm.permissions(c, p.copy(textToSpeech = it)) }
+                        PermissionToggleRow("TTS Model Load / Unload", p.ttsModelControl) { vm.permissions(c, p.copy(ttsModelControl = it)) }
 
-                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
-                Text("Max Output Token Cap (${formatTokenShort(p.maxTokens)})", style = MaterialTheme.typography.labelLarge)
-                TokenPresetRow(
-                    selected = p.maxTokens,
-                    presets = ClientPermissions.TOKEN_PRESETS,
-                    onSelect = { vm.permissions(c, p.copy(maxTokens = it)) },
-                )
+                        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                        Text("Max Output Token Cap (${formatTokenShort(p.maxTokens)})", style = MaterialTheme.typography.labelLarge)
+                        TokenPresetRow(
+                            selected = p.maxTokens,
+                            presets = ClientPermissions.TOKEN_PRESETS,
+                            onSelect = { vm.permissions(c, p.copy(maxTokens = it)) },
+                        )
 
-                Text("Queue Priority", style = MaterialTheme.typography.labelLarge)
-                SingleChoiceSegmentedButtonRow(modifier = Modifier.fillMaxWidth()) {
-                    (0..3).forEach { prio ->
-                        SegmentedButton(
-                            selected = p.priority == prio,
-                            onClick = { vm.permissions(c, p.copy(priority = prio)) },
-                            shape = SegmentedButtonDefaults.itemShape(index = prio, count = 4),
-                        ) {
-                            Text("P$prio")
+                        Text("Queue Priority", style = MaterialTheme.typography.labelLarge)
+                        SingleChoiceSegmentedButtonRow(modifier = Modifier.fillMaxWidth()) {
+                            (0..3).forEach { prio ->
+                                SegmentedButton(
+                                    selected = p.priority == prio,
+                                    onClick = { vm.permissions(c, p.copy(priority = prio)) },
+                                    shape = SegmentedButtonDefaults.itemShape(index = prio, count = 4),
+                                ) {
+                                    Text("P$prio")
+                                }
+                            }
                         }
                     }
                 }

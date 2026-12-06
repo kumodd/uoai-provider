@@ -216,9 +216,9 @@ fun SpeechSettingsScreen(
         // 2. Specialized Offline Hinglish Engines (AksharSTT v4, AksharSTT Lite v4, Shruti)
         val hSt = state.hinglish
         SectionCard(
-            title = "Hinglish ASR Engines",
+            title = "Hinglish Engines",
             icon = Icons.Rounded.RecordVoiceOver,
-            subtitle = "Offline Hindi-English code-switching · Cactus 4.0.0 (Apache-2.0)",
+            subtitle = "Offline Hindi-English code-switching · Cactus 4.0",
         ) {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Text("Default Output Script", style = MaterialTheme.typography.labelLarge)
@@ -273,27 +273,14 @@ fun SpeechSettingsScreen(
                         onRequestDelete = { deleteHinglishTarget = spec.kind },
                     )
                 }
-
-                Surface(
-                    color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f),
-                    shape = MaterialTheme.shapes.small,
-                    modifier = Modifier.fillMaxWidth(),
-                ) {
-                    Text(
-                        text = "Maya Transcribe (Future): ${HinglishModelCatalog.MAYA_TRANSCRIBE_COMPATIBILITY_NOTE}",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.padding(10.dp),
-                    )
-                }
             }
         }
 
-        // 3. Existing Whisper Recognition Quality Profiles (Fast / Balanced / High Accuracy)
+        // 3. Whisper Quality Profiles (Fast / Balanced / High Accuracy)
         SectionCard(
-            title = "Whisper Quality Profiles",
+            title = "Whisper Profiles",
             icon = Icons.Rounded.GraphicEq,
-            subtitle = "Existing whisper.cpp Q5_1 · 99 languages",
+            subtitle = "Whisper Q5_1 · 99 languages",
             trailing = {
                 if (cfg.selectedEngine != AsrEngineKind.WHISPER) {
                     TextButton(onClick = { onSelectEngine(AsrEngineKind.WHISPER) }) { Text("Use Whisper") }

@@ -2,6 +2,7 @@ package com.uoai.provider.ui.components
 
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -23,12 +24,13 @@ fun StatusPill(
     text: String,
     dotColor: Color,
     containerColor: Color = dotColor.copy(alpha = 0.14f),
+    onClick: (() -> Unit)? = null,
     modifier: Modifier = Modifier,
 ) {
     Surface(
         color = containerColor,
         shape = RoundedCornerShape(999.dp),
-        modifier = modifier,
+        modifier = if (onClick != null) modifier.clip(RoundedCornerShape(999.dp)).clickable(onClick = onClick) else modifier,
     ) {
         Row(
             modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
@@ -42,7 +44,7 @@ fun StatusPill(
                     .background(dotColor),
             )
             Text(
-                text = text,
+                text = humanStatusLabel(text),
                 style = MaterialTheme.typography.labelMedium,
                 fontWeight = FontWeight.SemiBold,
                 color = dotColor,
@@ -51,6 +53,42 @@ fun StatusPill(
             )
         }
     }
+}
+
+/** Converts screaming enum/code labels into clean sentence/title case for user-facing pills. */
+fun humanStatusLabel(raw: String): String = when (raw.trim().uppercase(Locale.US)) {
+    "NOT_INSTALLED", "UNINSTALLED" -> "Not installed"
+    "READY_TO_LOAD", "READY TO LOAD" -> "Ready to load"
+    "INSTALLED" -> "Installed"
+    "DOWNLOADING" -> "Downloading"
+    "VERIFYING" -> "Verifying"
+    "EXTRACTING" -> "Extracting"
+    "LOADING" -> "Loading"
+    "UNLOADING" -> "Unloading"
+    "READY" -> "Ready"
+    "GENERATING" -> "Generating"
+    "TRANSCRIBING" -> "Transcribing"
+    "LOADED" -> "Loaded"
+    "ACTIVE" -> "Active"
+    "ENABLED" -> "Enabled"
+    "DISABLED" -> "Disabled"
+    "APPROVED" -> "Approved"
+    "PENDING" -> "Pending"
+    "REVOKED" -> "Revoked"
+    "REJECTED" -> "Rejected"
+    "COMPLETED" -> "Completed"
+    "RUNNING" -> "Running"
+    "QUEUED" -> "Queued"
+    "FAILED" -> "Failed"
+    "CANCELLED" -> "Cancelled"
+    "ERROR" -> "Error"
+    "STOPPED" -> "Stopped"
+    "SERVER LIVE" -> "Live"
+    "PREDEFINED_KOTLIN" -> "Local Kotlin"
+    "COMPARE" -> "Compare"
+    "LIVE" -> "Live"
+    "BUSY" -> "Busy"
+    else -> raw
 }
 
 @Composable
@@ -69,8 +107,8 @@ fun SectionCard(
         border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
     ) {
         Column(
-            modifier = Modifier.padding(16.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp),
+            modifier = Modifier.padding(14.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp),
         ) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
@@ -128,8 +166,8 @@ fun MetricTile(
     val colors = CardDefaults.outlinedCardColors(containerColor = MaterialTheme.colorScheme.surface)
     val inner: @Composable ColumnScope.() -> Unit = {
         Column(
-            modifier = Modifier.padding(14.dp),
-            verticalArrangement = Arrangement.spacedBy(6.dp),
+            modifier = Modifier.padding(12.dp),
+            verticalArrangement = Arrangement.spacedBy(4.dp),
         ) {
             Row(
                 verticalAlignment = Alignment.CenterVertically,

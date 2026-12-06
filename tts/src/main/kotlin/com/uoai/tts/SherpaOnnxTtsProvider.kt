@@ -11,12 +11,15 @@ import com.uoai.tts.audio.TtsAudioUtils
 import com.uoai.tts.hardware.AndroidTtsHardwareDetector
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
-import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withContext
 import java.io.File
 import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.locks.ReentrantLock
 
 /**
  * Production offline TTS provider backed by `sherpa-onnx` v2.0.3 + `piper-phonemize` v1.6.1.
@@ -32,8 +35,10 @@ class SherpaOnnxTtsProvider(
 
     private val appContext = context.applicationContext
     private val lock = Any()
+    private val nativeLock = ReentrantLock()
     private val phonemizerInitialized = AtomicBoolean(false)
     private val cancelFlag = AtomicBoolean(false)
+    private val synthesizingFlag = AtomicBoolean(false)
 
     @Volatile private var activeTts: OfflineTts? = null
     @Volatile private var activeModelDir: File? = null
@@ -41,6 +46,7 @@ class SherpaOnnxTtsProvider(
 
     override val isLoaded: Boolean get() = activeTts != null
     override val loadedPreset: TtsModelPreset? get() = activePreset
+    override val isSynthesizing: Boolean get() = synthesizingFlag.get()
 
     override suspend fun load(preset: TtsModelPreset, modelDir: File, numThreads: Int): TtsLoadStats =
         withContext(Dispatchers.IO) {
@@ -59,14 +65,25 @@ class SherpaOnnxTtsProvider(
                 }
             }
 
-            val config = buildOfflineConfig(preset, modelDir, numThreads.coerceIn(1, 6))
-            val instance = OfflineTts(assetManager = null, config = config)
-
-            synchronized(lock) {
-                activeTts?.free()
-                activeTts = instance
-                activeModelDir = modelDir
-                activePreset = preset
+            cancelFlag.set(true)
+            nativeLock.lock()
+            try {
+                // Free the previous native model BEFORE allocating the next one to avoid 2x RAM spikes.
+                synchronized(lock) {
+                    activeTts?.free()
+                    activeTts = null
+                    activeModelDir = null
+                    activePreset = null
+                }
+                val config = buildOfflineConfig(preset, modelDir, numThreads.coerceIn(1, 6))
+                val instance = OfflineTts(assetManager = null, config = config)
+                synchronized(lock) {
+                    activeTts = instance
+                    activeModelDir = modelDir
+                    activePreset = preset
+                }
+            } finally {
+                nativeLock.unlock()
             }
 
             val elapsedMs = (System.nanoTime() - t0) / 1_000_000L
@@ -86,12 +103,17 @@ class SherpaOnnxTtsProvider(
         val (rssBefore, _) = AndroidTtsHardwareDetector.readProcessRssAndPeakMb()
         val nativeBefore = Debug.getNativeHeapAllocatedSize() / 1_048_576L
 
-        synchronized(lock) {
-            cancelFlag.set(true)
-            activeTts?.free()
-            activeTts = null
-            activeModelDir = null
-            activePreset = null
+        cancelFlag.set(true)
+        nativeLock.lock()
+        try {
+            synchronized(lock) {
+                activeTts?.free()
+                activeTts = null
+                activeModelDir = null
+                activePreset = null
+            }
+        } finally {
+            nativeLock.unlock()
         }
         System.gc()
 
@@ -136,114 +158,191 @@ class SherpaOnnxTtsProvider(
         }
 
         cancelFlag.set(false)
-        val nativeRate = runCatching { tts.sampleRate() }.getOrDefault(preset.nativeSampleRateHz).let {
-            if (it > 0) it else preset.nativeSampleRateHz
-        }
-        val targetRate = (request.outputSampleRateHz?.takeIf { it > 0 } ?: nativeRate)
+        synthesizingFlag.set(true)
+        try {
+            val nativeRate = runCatching { tts.sampleRate() }.getOrDefault(preset.nativeSampleRateHz).let {
+                if (it > 0) it else preset.nativeSampleRateHz
+            }
+            val targetRate = (request.outputSampleRateHz?.takeIf { it > 0 } ?: nativeRate)
+            val pocketRef = if (preset.backend == TtsBackendKind.POCKET_TTS) {
+                resolvePocketReferenceAudio(request, modelDir, voice)
+            } else {
+                null
+            }
+            val segments = TtsSentenceSegmenter.split(
+                cleanText,
+                maxSegmentChars = 145,
+                firstSegmentMaxChars = 75,
+            ).ifEmpty { listOf(cleanText) }
 
-        val chunks = mutableListOf<FloatArray>()
-        var chunksCount = 0
-        val startNs = System.nanoTime()
-        var firstAudioNs = 0L
+            val chunks = ArrayList<FloatArray>(segments.size * 2)
+            var chunksCount = 0
+            val startNs = System.nanoTime()
+            var firstAudioNs = 0L
 
-        val callback: (FloatArray) -> Int = object : Function1<FloatArray, Int> {
-            override fun invoke(rawChunk: FloatArray): Int {
+            for (segment in segments) {
                 if (cancelFlag.get()) {
-                    return 0
+                    throw TtsRequestCancelledException("TTS generation cancelled")
                 }
-                if (rawChunk.isNotEmpty()) {
-                    if (firstAudioNs == 0L) {
-                        firstAudioNs = System.nanoTime()
+                currentCoroutineContext().ensureActive()
+
+                val segChannel = Channel<FloatArray>(Channel.UNLIMITED)
+                var abortedByCancellation = false
+                coroutineScope {
+                    val synthDeferred = async(Dispatchers.IO) {
+                        var emittedAny = false
+                        val callback: (FloatArray) -> Int = object : Function1<FloatArray, Int> {
+                            override fun invoke(rawChunk: FloatArray): Int {
+                                if (cancelFlag.get()) {
+                                    abortedByCancellation = true
+                                    return 0
+                                }
+                                if (rawChunk.isNotEmpty()) {
+                                    emittedAny = true
+                                    segChannel.trySend(rawChunk.copyOf())
+                                }
+                                return if (cancelFlag.get()) 0 else 1
+                            }
+                        }
+
+                        nativeLock.lock()
+                        try {
+                            val currentTts = synchronized(lock) { activeTts }
+                            if (cancelFlag.get()) {
+                                abortedByCancellation = true
+                                return@async
+                            }
+                            if (currentTts !== tts) {
+                                throw TtsModelNotReadyException("TTS model was unloaded during synthesis.")
+                            }
+                            val gen = when (preset.backend) {
+                                TtsBackendKind.POCKET_TTS -> {
+                                    val (refSamples, refSr) = pocketRef!!
+                                    val genConfig = GenerationConfig(
+                                        speed = request.speed,
+                                        referenceAudio = refSamples,
+                                        referenceSampleRate = refSr,
+                                        numSteps = request.numSteps.coerceIn(1, 16),
+                                        extra = mapOf("temperature" to "0.7", "chunk_size" to "15"),
+                                    )
+                                    currentTts.generateWithConfigAndCallback(
+                                        text = segment,
+                                        config = genConfig,
+                                        callback = callback,
+                                    )
+                                }
+                                TtsBackendKind.VITS, TtsBackendKind.KOKORO -> {
+                                    val phonemes = phonemizeText(segment, language.phonemizerVoice)
+                                    if (phonemes.isEmpty() || phonemes.all { it.isEmpty() }) {
+                                        null
+                                    } else {
+                                        val genConfig = GenerationConfig(
+                                            silenceScale = 0.2f,
+                                            speed = request.speed,
+                                            sid = voice.id,
+                                            phonemeCodepoints = phonemes,
+                                        )
+                                        currentTts.generateWithConfigAndCallback(
+                                            text = "",
+                                            config = genConfig,
+                                            callback = callback,
+                                        )
+                                    }
+                                }
+                            }
+                            if (!emittedAny && gen != null && gen.samples.isNotEmpty() && !cancelFlag.get()) {
+                                segChannel.trySend(gen.samples.copyOf())
+                            }
+                        } finally {
+                            nativeLock.unlock()
+                            segChannel.close()
+                        }
                     }
-                    val copy = rawChunk.copyOf()
-                    val outChunk = if (targetRate != nativeRate) {
-                        TtsAudioUtils.resampleLinear(copy, nativeRate, targetRate)
-                    } else {
-                        copy
-                    }
-                    chunks += outChunk
-                    chunksCount++
-                    runBlocking {
-                        onChunk(outChunk, targetRate)
+
+                    try {
+                        for (raw in segChannel) {
+                            if (cancelFlag.get()) {
+                                abortedByCancellation = true
+                                break
+                            }
+                            val outChunk = if (targetRate != nativeRate) {
+                                TtsAudioUtils.resampleLinear(raw, nativeRate, targetRate)
+                            } else {
+                                raw
+                            }
+                            if (outChunk.isEmpty()) continue
+                            if (firstAudioNs == 0L) {
+                                firstAudioNs = System.nanoTime()
+                            }
+                            chunks += outChunk
+                            chunksCount++
+                            onChunk(outChunk, targetRate)
+                        }
+                    } catch (t: Throwable) {
+                        cancelFlag.set(true)
+                        throw t
+                    } finally {
+                        synthDeferred.await()
                     }
                 }
-                return if (cancelFlag.get()) 0 else 1
+
+                if (abortedByCancellation || cancelFlag.get()) {
+                    throw TtsRequestCancelledException("TTS generation cancelled")
+                }
             }
-        }
 
-        val genAudio = when (preset.backend) {
-            TtsBackendKind.POCKET_TTS -> {
-                val (refSamples, refSr) = resolvePocketReferenceAudio(request, modelDir, voice)
-                val genConfig = GenerationConfig(
-                    speed = request.speed,
-                    referenceAudio = refSamples,
-                    referenceSampleRate = refSr,
-                    numSteps = request.numSteps.coerceIn(1, 16),
-                    extra = mapOf("temperature" to "0.7", "chunk_size" to "15"),
-                )
-                tts.generateWithConfigAndCallback(text = cleanText, config = genConfig, callback = callback)
+            if (cancelFlag.get()) {
+                throw TtsRequestCancelledException("TTS generation cancelled")
             }
-            TtsBackendKind.VITS, TtsBackendKind.KOKORO -> {
-                val phonemes = phonemizeText(cleanText, language.phonemizerVoice)
-                val genConfig = GenerationConfig(
-                    silenceScale = 0.2f,
-                    speed = request.speed,
-                    sid = voice.id,
-                    phonemeCodepoints = phonemes,
-                )
-                tts.generateWithConfigAndCallback(text = "", config = genConfig, callback = callback)
+            currentCoroutineContext().ensureActive()
+
+            val mergedSamples = if (chunks.isNotEmpty()) {
+                TtsAudioUtils.mergeChunks(chunks)
+            } else {
+                FloatArray(0)
             }
-        }
-
-        if (cancelFlag.get()) {
-            throw TtsRequestCancelledException("TTS generation cancelled")
-        }
-        currentCoroutineContext().ensureActive()
-
-        val mergedSamples = when {
-            genAudio.samples.isNotEmpty() -> {
-                val raw = genAudio.samples
-                if (targetRate != nativeRate) TtsAudioUtils.resampleLinear(raw, nativeRate, targetRate) else raw
+            if (mergedSamples.isEmpty()) {
+                throw IllegalStateException("TTS generated empty audio for the provided text.")
             }
-            chunks.isNotEmpty() -> TtsAudioUtils.mergeChunks(chunks)
-            else -> FloatArray(0)
-        }
-        val endNs = System.nanoTime()
-        if (firstAudioNs == 0L) firstAudioNs = endNs
+            val endNs = System.nanoTime()
+            if (firstAudioNs == 0L) firstAudioNs = endNs
 
-        val ttfaMs = ((firstAudioNs - startNs) / 1_000_000L).coerceAtLeast(1L)
-        val totalMs = ((endNs - startNs) / 1_000_000L).coerceAtLeast(1L)
-        val audioDurationMs = ((mergedSamples.size.toLong() * 1000L) / targetRate).coerceAtLeast(1L)
-        val rtf = totalMs.toFloat() / audioDurationMs.toFloat()
+            val ttfaMs = ((firstAudioNs - startNs) / 1_000_000L).coerceAtLeast(1L)
+            val totalMs = ((endNs - startNs) / 1_000_000L).coerceAtLeast(1L)
+            val audioDurationMs = ((mergedSamples.size.toLong() * 1000L) / targetRate).coerceAtLeast(1L)
+            val rtf = totalMs.toFloat() / audioDurationMs.toFloat()
 
-        val (rssMb, peakRssMb) = AndroidTtsHardwareDetector.readProcessRssAndPeakMb()
-        val nativeHeapMb = Debug.getNativeHeapAllocatedSize() / 1_048_576L
-        val encoded = TtsAudioUtils.encode(mergedSamples, targetRate, request.outputFormat)
+            val (rssMb, peakRssMb) = AndroidTtsHardwareDetector.readProcessRssAndPeakMb()
+            val nativeHeapMb = Debug.getNativeHeapAllocatedSize() / 1_048_576L
+            val encoded = TtsAudioUtils.encode(mergedSamples, targetRate, request.outputFormat)
 
-        TtsSynthesisResult(
-            samples = mergedSamples,
-            sampleRateHz = targetRate,
-            nativeSampleRateHz = nativeRate,
-            encodedBytes = encoded,
-            format = request.outputFormat,
-            voiceUsed = voice,
-            languageUsed = language,
-            metrics = TtsInferenceMetrics(
-                presetId = preset.id,
-                precision = preset.precision,
-                timeToFirstAudioMs = ttfaMs,
-                totalGenerationTimeMs = totalMs,
-                audioDurationMs = audioDurationMs,
-                realTimeFactor = rtf,
-                peakSystemRssMb = maxOf(rssMb, peakRssMb),
-                nativeHeapAllocatedMb = nativeHeapMb,
-                peakGpuVramMb = 0L,
+            TtsSynthesisResult(
+                samples = mergedSamples,
                 sampleRateHz = targetRate,
-                sampleCount = mergedSamples.size,
-                chunksEmitted = chunksCount.coerceAtLeast(1),
-                executionBackend = "CPU (sherpa-onnx ONNX Runtime ARM64)",
-            ),
-        )
+                nativeSampleRateHz = nativeRate,
+                encodedBytes = encoded,
+                format = request.outputFormat,
+                voiceUsed = voice,
+                languageUsed = language,
+                metrics = TtsInferenceMetrics(
+                    presetId = preset.id,
+                    precision = preset.precision,
+                    timeToFirstAudioMs = ttfaMs,
+                    totalGenerationTimeMs = totalMs,
+                    audioDurationMs = audioDurationMs,
+                    realTimeFactor = rtf,
+                    peakSystemRssMb = maxOf(rssMb, peakRssMb),
+                    nativeHeapAllocatedMb = nativeHeapMb,
+                    peakGpuVramMb = 0L,
+                    sampleRateHz = targetRate,
+                    sampleCount = mergedSamples.size,
+                    chunksEmitted = chunksCount.coerceAtLeast(1),
+                    executionBackend = "CPU (sherpa-onnx ONNX Runtime ARM64)",
+                ),
+            )
+        } finally {
+            synthesizingFlag.set(false)
+        }
     }
 
     private fun phonemizeText(text: String, voice: String): Array<IntArray> {

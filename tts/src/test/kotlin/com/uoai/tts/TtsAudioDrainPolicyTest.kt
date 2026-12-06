@@ -1,6 +1,7 @@
 package com.uoai.tts
 
 import com.uoai.tts.audio.TtsAudioDrainMath
+import com.uoai.tts.audio.TtsPlaybackState
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -56,5 +57,12 @@ class TtsAudioDrainPolicyTest {
         assertEquals(0L, bounds.minSpeechRemainingMs)
         assertTrue(bounds.minTotalRemainingMs >= 300L)
         assertTrue(bounds.maxWaitMs >= 500L)
+    }
+
+    @Test
+    fun `playbackState progress clamps safely across zero mid and overflow durations`() {
+        assertEquals(0f, TtsPlaybackState(positionMs = 500L, durationMs = 0L).progress, 0.0001f)
+        assertEquals(0.5f, TtsPlaybackState(activeId = "m1", isPlaying = true, positionMs = 2_000L, durationMs = 4_000L).progress, 0.0001f)
+        assertEquals(1.0f, TtsPlaybackState(activeId = "m1", isPaused = true, positionMs = 5_000L, durationMs = 4_000L).progress, 0.0001f)
     }
 }

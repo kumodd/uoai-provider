@@ -51,6 +51,9 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedCard
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.SegmentedButton
+import androidx.compose.material3.SegmentedButtonDefaults
+import androidx.compose.material3.SingleChoiceSegmentedButtonRow
 import androidx.compose.material3.Slider
 import androidx.compose.material3.SuggestionChip
 import androidx.compose.material3.Surface
@@ -421,30 +424,36 @@ fun TtsSettingsScreen(
             }
 
             if (rec != null) {
-                // Precision FilterChips wrap cleanly instead of clipping horizontally
-                FlowRow(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    verticalArrangement = Arrangement.spacedBy(4.dp),
-                ) {
-                    state.activeFamilyPresets.forEach { p ->
-                        val isRec = p.id == rec.recommendedPresetId
-                        val isInstalled = st.isInstalled(p.id)
-                        FilterChip(
-                            selected = selected.id == p.id,
-                            onClick = { onSelectPrecision(p.precision) },
-                            label = {
+                // Symmetrical 1-row precision selector (never wraps onto orphan second row)
+                val presets = state.activeFamilyPresets
+                if (presets.size > 1) {
+                    SingleChoiceSegmentedButtonRow(modifier = Modifier.fillMaxWidth()) {
+                        presets.forEachIndexed { idx, p ->
+                            val isRec = p.id == rec.recommendedPresetId
+                            val isInstalled = st.isInstalled(p.id)
+                            SegmentedButton(
+                                selected = selected.id == p.id,
+                                onClick = { onSelectPrecision(p.precision) },
+                                shape = SegmentedButtonDefaults.itemShape(index = idx, count = presets.size),
+                            ) {
                                 Text(
-                                    buildString {
+                                    text = buildString {
                                         append(p.precision.label)
-                                        append(" (${p.archiveBytes / 1_048_576} MB)")
                                         if (isRec) append(" ★")
                                         if (isInstalled) append(" ✓")
                                     },
                                     maxLines = 1,
                                     softWrap = false,
                                 )
-                            },
+                            }
+                        }
+                    }
+                } else {
+                    presets.firstOrNull()?.let { p ->
+                        Text(
+                            text = "${p.precision.label} (${p.archiveBytes / 1_048_576} MB)" + if (st.isInstalled(p.id)) " ✓ Installed" else "",
+                            style = MaterialTheme.typography.labelLarge,
+                            color = MaterialTheme.colorScheme.primary,
                         )
                     }
                 }
