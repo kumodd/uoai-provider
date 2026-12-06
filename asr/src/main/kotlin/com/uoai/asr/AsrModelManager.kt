@@ -17,6 +17,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import java.io.File
+import java.util.concurrent.atomic.AtomicBoolean
 
 class AsrInsufficientMemoryException(message: String) : Exception(message)
 
@@ -40,6 +41,7 @@ class AsrModelManager(
     private val runtimeLock = Mutex()
     private val downloadLock = Mutex()
     @Volatile private var activeDownloadJob: Job? = null
+    private val userCancelledDownload = AtomicBoolean(false)
     @Volatile private var idleUnloadJob: Job? = null
 
     private val _status = MutableStateFlow(buildInitialStatus())
@@ -81,8 +83,10 @@ class AsrModelManager(
     suspend fun downloadProfile(profile: AsrProfile) = downloadLock.withLock {
         val preset = AsrModelCatalog.forProfile(profile)
         val target = repository.targetFile(preset)
+        val part = File(target.parentFile, "${target.name}.part")
         val previousState = _status.value.state
         val wasLoaded = runtime.isLoaded
+        userCancelledDownload.set(false)
         activeDownloadJob = currentCoroutineContext()[Job]
 
         try {
@@ -156,6 +160,9 @@ class AsrModelManager(
                 )
             }
         } catch (e: CancellationException) {
+            if (userCancelledDownload.getAndSet(false)) {
+                part.delete()
+            }
             val installed = repository.listInstalled()
             val selected = settingsRepository.settings.value.selectedProfile
             _status.update { cur ->
@@ -168,6 +175,7 @@ class AsrModelManager(
                     state = nextState,
                     downloadingProfile = null,
                     downloadProgress = null,
+                    errorMessage = null,
                     installedProfiles = installed,
                 )
             }
@@ -182,12 +190,14 @@ class AsrModelManager(
                 )
             }
         } finally {
+            userCancelledDownload.set(false)
             activeDownloadJob = null
         }
     }
 
     fun cancelDownload(): Boolean {
         val job = activeDownloadJob ?: return false
+        userCancelledDownload.set(true)
         job.cancel(CancellationException("Download cancelled by user"))
         return true
     }

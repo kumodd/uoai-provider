@@ -2,14 +2,22 @@ package com.uoai.inference
 
 import com.uoai.inference.runtime.GenerationParams
 import com.uoai.inference.runtime.MockInferenceRuntime
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.async
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.toList
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.test.runTest
+import kotlinx.coroutines.withTimeout
 import org.junit.Assert.*
 import org.junit.Rule
 import org.junit.Test
 import org.junit.rules.TemporaryFolder
 import java.io.ByteArrayInputStream
+import java.io.File
+import java.net.ServerSocket
+import kotlin.concurrent.thread
 
 class ModelManagerTest {
     @get:Rule val tmp = TemporaryFolder()
@@ -57,5 +65,74 @@ class ModelManagerTest {
         val (m, _, e) = fixture()
         m.importModel("gemma-4-E2B-it.litertlm", bigStream()); m.load()
         assertTrue(e.generate(req()).contains("hello world"))
+    }
+
+    @Test fun cancelDownloadAbortsBlockedSocketAndCleansPartFile() = runBlocking {
+        val rt = MockInferenceRuntime()
+        val repoDir = tmp.newFolder()
+
+        val server = ServerSocket(0)
+        val port = server.localPort
+        val serverThread = thread(isDaemon = true) {
+            runCatching {
+                val sock = server.accept()
+                val out = sock.getOutputStream()
+                sock.soTimeout = 1000
+                runCatching {
+                    val buf = ByteArray(1024)
+                    sock.getInputStream().read(buf)
+                }
+                val totalLen = 20_000_000L
+                out.write(
+                    ("HTTP/1.1 200 OK\r\n" +
+                        "Content-Length: $totalLen\r\n" +
+                        "Connection: close\r\n\r\n").toByteArray(Charsets.US_ASCII),
+                )
+                out.write(ByteArray(128 * 1024) { 0x55 })
+                out.flush()
+                Thread.sleep(10_000)
+                sock.close()
+            }
+        }
+
+        try {
+            val fileName = "qwen3_0.6b_nothink_q4_block32_ekv1280.litertlm"
+            val url = "http://127.0.0.1:$port/$fileName"
+            val mgr = ModelManager(
+                repository = FileModelRepository(repoDir),
+                runtime = rt,
+                downloader = ModelDownloader(urlFor = { url }),
+            )
+            val part = File(repoDir, "$fileName.part")
+
+            val dlJob = async(kotlinx.coroutines.Dispatchers.IO) {
+                mgr.downloadFromHuggingFace(
+                    HuggingFaceSource(repo = "litert-community/Qwen3-0.6B-int4", fileName = fileName),
+                    token = null,
+                )
+            }
+            withTimeout(3_000) {
+                while (mgr.status.value.state != ModelState.DOWNLOADING || !part.exists() || part.length() == 0L) {
+                    delay(20)
+                }
+            }
+            assertEquals(fileName, mgr.status.value.downloadingFileName)
+
+            val t0 = System.currentTimeMillis()
+            assertTrue(mgr.cancelDownload())
+            val res = withTimeout(2_000) { runCatching { dlJob.await() } }
+            val elapsed = System.currentTimeMillis() - t0
+
+            assertTrue("Expected immediate cancel (<2s), took ${elapsed}ms", elapsed < 2_000)
+            assertTrue(res.exceptionOrNull() is CancellationException)
+            assertEquals(ModelState.NOT_INSTALLED, mgr.status.value.state)
+            assertNull(mgr.status.value.loadProgress)
+            assertNull(mgr.status.value.downloadingFileName)
+            assertNull(mgr.status.value.errorMessage)
+            assertFalse("Expected cancelled .part file to be removed", part.exists())
+        } finally {
+            runCatching { server.close() }
+            serverThread.join(500)
+        }
     }
 }

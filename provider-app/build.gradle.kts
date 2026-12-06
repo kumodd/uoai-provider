@@ -54,6 +54,9 @@ android {
         }
     }
     buildFeatures { compose = true }
+    androidResources {
+        noCompress += listOf("mp3", "wav")
+    }
     compileOptions { sourceCompatibility = JavaVersion.VERSION_17; targetCompatibility = JavaVersion.VERSION_17 }
     packaging {
         resources {
@@ -76,6 +79,7 @@ dependencies {
     implementation(project(":core"))
     implementation(project(":inference"))
     implementation(project(":asr"))
+    implementation(project(":tts"))
     implementation(project(":provider-api"))
     implementation(project(":client-management"))
     implementation(project(":plugins"))

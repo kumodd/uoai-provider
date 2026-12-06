@@ -9,10 +9,12 @@ import com.google.ai.edge.litertlm.ConversationConfig
 import com.google.ai.edge.litertlm.Engine
 import com.google.ai.edge.litertlm.EngineConfig
 import com.google.ai.edge.litertlm.Message
+import com.google.ai.edge.litertlm.ModelInfo as LiteRtModelInfo
 import com.google.ai.edge.litertlm.SamplerConfig
 import com.uoai.inference.AcceleratorBackend
 import com.uoai.inference.ChatMessage
 import com.uoai.inference.InferenceSettings
+import com.uoai.inference.ModelCatalog
 import com.uoai.inference.RuntimeLoadConfig
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
@@ -22,7 +24,7 @@ import kotlinx.coroutines.withContext
 import java.io.File
 
 /**
- * LiteRT-LM runtime adapter (`litertlm-android` 0.19.x) for the Gemma 4 `.litertlm` model family.
+ * LiteRT-LM runtime adapter (`litertlm-android` 0.19.x) for Gemma 4 & compact Qwen `.litertlm` bundles.
  * Supports CPU (XNNPACK), GPU (ML Drift), NPU backends, multi-turn conversation templating, and
  * native multimodal audio input on Gemma 4 bundles with an embedded audio encoder (E2B / E4B).
  */
@@ -38,17 +40,33 @@ class LiteRtLmRuntimeAdapter(context: Context) : InferenceRuntime {
 
     override suspend fun load(modelPath: String, config: RuntimeLoadConfig) = withContext(Dispatchers.IO) {
         check(engine == null) { "Model already loaded" }
-        val safeCtx = config.contextWindowTokens.coerceIn(
-            InferenceSettings.MIN_CONTEXT_TOKENS,
-            InferenceSettings.MAX_TOKENS_32K,
-        )
-        val safeTopK = config.maxTopK.coerceIn(1, InferenceSettings.MAX_TOP_K)
         val fileName = File(modelPath).name
-        val candidates = backendCandidates(fileName, config.preferredBackend)
+        val metadata = runCatching {
+            LiteRtModelInfo.from(modelPath).use { info ->
+                info.inputModalities().audio to info.maxContextTokens()
+            }
+        }.getOrNull()
+        val preset = ModelCatalog.findByFileName(fileName)
+        val fileEkvCap = Regex("ekv(\\d+)", RegexOption.IGNORE_CASE).find(fileName)?.groupValues?.getOrNull(1)?.toIntOrNull()
+        val modelCtxCap = listOfNotNull(
+            metadata?.second?.takeIf { it > 0 },
+            preset?.maxContextTokens?.takeIf { it > 0 },
+            fileEkvCap?.takeIf { it > 0 },
+        ).minOrNull() ?: InferenceSettings.MAX_TOKENS_32K
+
+        val safeCtx = config.contextWindowTokens
+            .coerceIn(InferenceSettings.MIN_CONTEXT_TOKENS, minOf(InferenceSettings.MAX_TOKENS_32K, modelCtxCap))
+        val safeTopK = config.maxTopK.coerceIn(1, InferenceSettings.MAX_TOP_K)
+        val candidates = backendCandidates(fileName, config.preferredBackend, preset?.recommendedBackend)
+        val lower = fileName.lowercase()
+        val bundleSupportsAudio = metadata?.first
+            ?: (preset?.supportsAudioInput ?: (lower.contains("gemma-4-e2b") || lower.contains("gemma-4-e4b")))
 
         var lastError: Throwable? = null
         for ((accType, backend) in candidates) {
-            val audioCandidates: List<Backend?> = if (accType == AcceleratorBackend.GPU) {
+            val audioCandidates: List<Backend?> = if (!bundleSupportsAudio) {
+                listOf(null)
+            } else if (accType == AcceleratorBackend.GPU) {
                 // Gemma 4 .litertlm runs its Conformer audio encoder on CPU by default; fall back to GPU or text-only.
                 listOf(Backend.CPU(), Backend.GPU(), null)
             } else {
@@ -103,6 +121,7 @@ class LiteRtLmRuntimeAdapter(context: Context) : InferenceRuntime {
     private fun backendCandidates(
         fileName: String,
         preferred: AcceleratorBackend,
+        presetRecommended: AcceleratorBackend? = null,
     ): List<Pair<AcceleratorBackend, Backend>> {
         val npuLibDir = appContext.applicationInfo.nativeLibraryDir
         fun toBackend(b: AcceleratorBackend): Backend = when (b) {
@@ -117,13 +136,11 @@ class LiteRtLmRuntimeAdapter(context: Context) : InferenceRuntime {
         }
         val lower = fileName.lowercase()
         val isNpuBuild = lower.contains("tensor") || lower.contains("qualcomm") ||
-            lower.contains("qcs") || lower.contains("npu")
-        val order = if (isNpuBuild) {
-            listOf(AcceleratorBackend.NPU, AcceleratorBackend.GPU, AcceleratorBackend.CPU)
-        } else if (lower.contains("-gpu")) {
-            listOf(AcceleratorBackend.GPU, AcceleratorBackend.CPU)
-        } else {
-            listOf(AcceleratorBackend.GPU, AcceleratorBackend.CPU)
+            lower.contains("qcs") || lower.contains("npu") || lower.contains("mediatek")
+        val order = when {
+            isNpuBuild -> listOf(AcceleratorBackend.NPU, AcceleratorBackend.GPU, AcceleratorBackend.CPU)
+            presetRecommended == AcceleratorBackend.CPU -> listOf(AcceleratorBackend.CPU, AcceleratorBackend.GPU)
+            else -> listOf(AcceleratorBackend.GPU, AcceleratorBackend.CPU)
         }
         return order.map { it to toBackend(it) }
     }

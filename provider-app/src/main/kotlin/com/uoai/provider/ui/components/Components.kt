@@ -227,6 +227,28 @@ fun SliderSettingRow(
     }
 }
 
+/** Labelled permission toggle row whose label yields space before [Switch] to avoid overlap. */
+@Composable
+fun PermissionToggleRow(
+    label: String,
+    checked: Boolean,
+    modifier: Modifier = Modifier,
+    onCheckedChange: (Boolean) -> Unit,
+) {
+    Row(
+        modifier = modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Text(
+            text = label,
+            style = MaterialTheme.typography.bodyMedium,
+            modifier = Modifier.weight(1f).padding(end = 12.dp),
+        )
+        Switch(checked = checked, onCheckedChange = onCheckedChange)
+    }
+}
+
 fun formatTokenShort(tokens: Int): String = when {
     tokens >= 1024 && tokens % 1024 == 0 -> "${tokens / 1024}K"
     tokens >= 1000 -> String.format(Locale.US, "%.1fK", tokens / 1024f)

@@ -179,4 +179,27 @@ class ProviderApiTest {
             assertEquals(HttpStatusCode.NotFound, unknown.status)
         }
     }
+
+    @Test fun qwenModelRoutingAndAliases() {
+        val rt = MockInferenceRuntime()
+        val mgr = ModelManager(FileModelRepository(tmp.newFolder()), rt)
+        runBlocking {
+            mgr.importModel("qwen3_0.6b_nothink_q4_block32_ekv1280.litertlm", ByteArrayInputStream(ByteArray(11 * 1024 * 1024)))
+            mgr.load()
+        }
+        val engine = DefaultInferenceEngine(mgr, rt, scope)
+        app(engine) {
+            val models = client.get("/v1/models") { auth() }.bodyAsText()
+            assertTrue(models.contains("\"id\":\"qwen3-0.6b\""))
+
+            for (alias in listOf("qwen3-0.6b", "qwen3", "qwen", "auto")) {
+                val r = client.post("/v1/chat/completions") {
+                    auth()
+                    json("""{"model":"$alias","messages":[{"role":"user","content":"hi"}]}""")
+                }
+                assertEquals(HttpStatusCode.OK, r.status)
+                assertTrue(r.bodyAsText().contains("\"model\":\"qwen3-0.6b\""))
+            }
+        }
+    }
 }

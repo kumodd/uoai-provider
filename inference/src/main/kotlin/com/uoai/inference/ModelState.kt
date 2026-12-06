@@ -22,4 +22,5 @@ data class ModelStatus(
     val errorMessage: String? = null,
     val loadedConfig: RuntimeLoadConfig? = null,
     val supportsAudioInput: Boolean = false,
+    val downloadingFileName: String? = null,
 )

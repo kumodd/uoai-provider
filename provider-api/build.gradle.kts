@@ -24,6 +24,7 @@ dependencies {
     implementation(project(":core"))
     api(project(":inference"))
     api(project(":asr"))
+    api(project(":tts"))
     api(project(":client-management"))
     api(project(":plugins"))
     implementation(libs.ktor.server.core)
@@ -35,4 +36,5 @@ dependencies {
     testImplementation(libs.ktor.server.test.host)
     testImplementation(project(":inference"))
     testImplementation(project(":asr"))
+    testImplementation(project(":tts"))
 }

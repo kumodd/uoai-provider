@@ -23,6 +23,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.uoai.clients.ClientInfo
 import com.uoai.clients.ClientPermissions
 import com.uoai.clients.ClientStatus
+import com.uoai.provider.ui.components.PermissionToggleRow
 import com.uoai.provider.ui.components.StatusPill
 import com.uoai.provider.ui.components.TokenPresetRow
 import com.uoai.provider.ui.components.formatTokenShort
@@ -219,6 +220,8 @@ private fun ClientCard(
                 PermissionToggleRow("Tool Calling", p.toolCalling) { vm.permissions(c, p.copy(toolCalling = it)) }
                 PermissionToggleRow("Speech Recognition (ASR)", p.speechToText) { vm.permissions(c, p.copy(speechToText = it)) }
                 PermissionToggleRow("ASR Model Load / Unload", p.asrModelControl) { vm.permissions(c, p.copy(asrModelControl = it)) }
+                PermissionToggleRow("Text-to-Speech (TTS)", p.textToSpeech) { vm.permissions(c, p.copy(textToSpeech = it)) }
+                PermissionToggleRow("TTS Model Load / Unload", p.ttsModelControl) { vm.permissions(c, p.copy(ttsModelControl = it)) }
 
                 HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
                 Text("Max Output Token Cap (${formatTokenShort(p.maxTokens)})", style = MaterialTheme.typography.labelLarge)
@@ -245,37 +248,35 @@ private fun ClientCard(
             Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 when (c.status) {
                     ClientStatus.PENDING, ClientStatus.REJECTED, ClientStatus.REVOKED -> {
-                        Button(onClick = { vm.approve(c) }, modifier = Modifier.weight(1f)) { Text("Approve") }
+                        Button(onClick = { vm.approve(c) }, modifier = Modifier.weight(1f)) {
+                            Text("Approve", maxLines = 1, softWrap = false)
+                        }
                         if (c.status == ClientStatus.PENDING) {
-                            OutlinedButton(onClick = { vm.reject(c) }, modifier = Modifier.weight(1f)) { Text("Reject") }
+                            OutlinedButton(onClick = { vm.reject(c) }, modifier = Modifier.weight(1f)) {
+                                Text("Reject", maxLines = 1, softWrap = false)
+                            }
                         }
                     }
                     ClientStatus.APPROVED -> {
-                        OutlinedButton(onClick = { vm.setEnabled(c, false) }, modifier = Modifier.weight(1f)) { Text("Disable") }
+                        OutlinedButton(onClick = { vm.setEnabled(c, false) }, modifier = Modifier.weight(1f)) {
+                            Text("Disable", maxLines = 1, softWrap = false)
+                        }
                         Button(
                             onClick = { onRequestRevoke(c) },
                             modifier = Modifier.weight(1f),
                             colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.error),
-                        ) { Text("Revoke") }
+                        ) { Text("Revoke", maxLines = 1, softWrap = false) }
                     }
                     ClientStatus.DISABLED -> {
-                        Button(onClick = { vm.setEnabled(c, true) }, modifier = Modifier.weight(1f)) { Text("Enable") }
-                        OutlinedButton(onClick = { onRequestRevoke(c) }, modifier = Modifier.weight(1f)) { Text("Revoke") }
+                        Button(onClick = { vm.setEnabled(c, true) }, modifier = Modifier.weight(1f)) {
+                            Text("Enable", maxLines = 1, softWrap = false)
+                        }
+                        OutlinedButton(onClick = { onRequestRevoke(c) }, modifier = Modifier.weight(1f)) {
+                            Text("Revoke", maxLines = 1, softWrap = false)
+                        }
                     }
                 }
             }
         }
-    }
-}
-
-@Composable
-private fun PermissionToggleRow(label: String, checked: Boolean, onCheckedChange: (Boolean) -> Unit) {
-    Row(
-        modifier = Modifier.fillMaxWidth(),
-        horizontalArrangement = Arrangement.SpaceBetween,
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        Text(label, style = MaterialTheme.typography.bodyMedium)
-        Switch(checked = checked, onCheckedChange = onCheckedChange)
     }
 }

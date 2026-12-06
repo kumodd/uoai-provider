@@ -14,6 +14,8 @@ import com.uoai.plugins.PluginRegistry
 import com.uoai.providerapi.external.ExternalAudioProviderClient
 import com.uoai.providerapi.external.ExternalAudioProviderRegistry
 import com.uoai.providerapi.external.HttpExternalAudioProviderClient
+import com.uoai.tts.TtsEngine
+import com.uoai.tts.TtsModelManager
 import io.ktor.server.cio.CIO
 import io.ktor.server.engine.EmbeddedServer
 import io.ktor.server.engine.embeddedServer
@@ -42,6 +44,8 @@ class KtorLocalHttpServer(
     private val hinglishModelManager: HinglishModelManager? = null,
     private val externalProviderRegistry: ExternalAudioProviderRegistry = ExternalAudioProviderRegistry(),
     private val externalProviderClient: ExternalAudioProviderClient = HttpExternalAudioProviderClient(),
+    private val ttsEngine: TtsEngine? = null,
+    private val ttsModelManager: TtsModelManager? = null,
 ) : LocalHttpServer {
     private val lock = Mutex()
     private var server: EmbeddedServer<*, *>? = null
@@ -71,6 +75,8 @@ class KtorLocalHttpServer(
                         hinglishModelManager = hinglishModelManager,
                         externalProviderRegistry = externalProviderRegistry,
                         externalProviderClient = externalProviderClient,
+                        ttsEngine = ttsEngine,
+                        ttsModelManager = ttsModelManager,
                     )
                 }
                 s.start(wait = false)

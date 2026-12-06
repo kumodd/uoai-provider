@@ -5,6 +5,7 @@ import android.content.Intent
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
+import androidx.activity.enableEdgeToEdge
 import androidx.activity.viewModels
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.*
@@ -23,6 +24,7 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewModelScope
 import com.uoai.clients.*
+import com.uoai.provider.ui.components.PermissionToggleRow
 import com.uoai.provider.ui.components.TokenPresetRow
 import com.uoai.provider.ui.components.formatTokenShort
 import com.uoai.provider.ui.theme.ProviderTheme
@@ -89,6 +91,7 @@ class RegistrationActivity : ComponentActivity() {
     private val vm: RegistrationViewModel by viewModels()
 
     override fun onCreate(savedInstanceState: Bundle?) {
+        enableEdgeToEdge()
         super.onCreate(savedInstanceState)
         setResult(Activity.RESULT_CANCELED)
         if (savedInstanceState == null) vm.start(callingPackage, this)
@@ -99,7 +102,13 @@ class RegistrationActivity : ComponentActivity() {
             }
             ProviderTheme {
                 Surface(color = MaterialTheme.colorScheme.background, modifier = Modifier.fillMaxSize()) {
-                    Box(Modifier.fillMaxSize().padding(20.dp), contentAlignment = Alignment.Center) {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .safeDrawingPadding()
+                            .padding(horizontal = 16.dp, vertical = 16.dp),
+                        contentAlignment = Alignment.Center,
+                    ) {
                         when (val st = s) {
                             is RegState.Ask -> AskContent(st.client, vm::approve, vm::reject)
                             else -> CircularProgressIndicator()
@@ -121,60 +130,72 @@ private fun AskContent(
     var streaming by remember { mutableStateOf(true) }
     var tools by remember { mutableStateOf(false) }
     var speechToText by remember { mutableStateOf(true) }
+    var textToSpeech by remember { mutableStateOf(true) }
     var maxTokens by remember { mutableStateOf(4096) }
 
     OutlinedCard(
-        modifier = Modifier.fillMaxWidth().verticalScroll(rememberScrollState()),
+        modifier = Modifier.fillMaxWidth().widthIn(max = 520.dp),
         shape = MaterialTheme.shapes.large,
         colors = CardDefaults.outlinedCardColors(containerColor = MaterialTheme.colorScheme.surface),
         border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
     ) {
-        Column(Modifier.padding(20.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                Surface(color = MaterialTheme.colorScheme.primaryContainer, shape = RoundedCornerShape(12.dp)) {
-                    Icon(Icons.Rounded.VerifiedUser, null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.padding(10.dp))
+        Column {
+            Column(
+                modifier = Modifier
+                    .weight(1f, fill = false)
+                    .verticalScroll(rememberScrollState())
+                    .padding(horizontal = 20.dp, vertical = 18.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                ) {
+                    Surface(color = MaterialTheme.colorScheme.primaryContainer, shape = RoundedCornerShape(12.dp)) {
+                        Icon(Icons.Rounded.VerifiedUser, null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.padding(10.dp))
+                    }
+                    Column(Modifier.weight(1f)) {
+                        Text("Allow AI Provider Access?", style = MaterialTheme.typography.titleLarge)
+                        Text("OS-verified application identity", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
                 }
-                Column {
-                    Text("Allow AI Provider Access?", style = MaterialTheme.typography.titleLarge)
-                    Text("OS-verified application identity", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+
+                Surface(color = MaterialTheme.colorScheme.surfaceContainerLow, shape = MaterialTheme.shapes.small) {
+                    Column(Modifier.fillMaxWidth().padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                        Text(c.appName, style = MaterialTheme.typography.titleMedium)
+                        Text(c.packageName, style = MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace))
+                        Text("Signing Certificate SHA-256:", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        Text(c.certDigest.take(47) + "…", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
                 }
+
+                PermissionToggleRow("Chat completions", chat) { chat = it }
+                PermissionToggleRow("Streaming responses (SSE)", streaming) { streaming = it }
+                PermissionToggleRow("Tool calling (client tools)", tools) { tools = it }
+                PermissionToggleRow("Speech recognition (ASR)", speechToText) { speechToText = it }
+                PermissionToggleRow("Text-to-Speech (TTS)", textToSpeech) { textToSpeech = it }
+
+                Text("Max Token Cap (${formatTokenShort(maxTokens)})", style = MaterialTheme.typography.labelLarge)
+                TokenPresetRow(
+                    selected = maxTokens,
+                    presets = listOf(2048, 4096, 8192, 16384, 32768),
+                    onSelect = { maxTokens = it },
+                )
             }
 
-            Surface(color = MaterialTheme.colorScheme.surfaceContainerLow, shape = MaterialTheme.shapes.small) {
-                Column(Modifier.fillMaxWidth().padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                    Text(c.appName, style = MaterialTheme.typography.titleMedium)
-                    Text(c.packageName, style = MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace))
-                    Text("Signing Certificate SHA-256:", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                    Text(c.certDigest.take(47) + "…", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+            Row(
+                modifier = Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 14.dp),
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                OutlinedButton(
+                    onClick = { onReject(c) },
+                    modifier = Modifier.weight(1f),
+                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 12.dp),
+                ) {
+                    Text("Reject", maxLines = 1, softWrap = false)
                 }
-            }
-
-            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-                Text("Chat completions", style = MaterialTheme.typography.bodyMedium)
-                Switch(chat, { chat = it })
-            }
-            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-                Text("Streaming responses (SSE)", style = MaterialTheme.typography.bodyMedium)
-                Switch(streaming, { streaming = it })
-            }
-            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-                Text("Tool calling (client tools)", style = MaterialTheme.typography.bodyMedium)
-                Switch(tools, { tools = it })
-            }
-            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-                Text("Speech recognition (ASR)", style = MaterialTheme.typography.bodyMedium)
-                Switch(speechToText, { speechToText = it })
-            }
-
-            Text("Max Token Cap (${formatTokenShort(maxTokens)})", style = MaterialTheme.typography.labelLarge)
-            TokenPresetRow(
-                selected = maxTokens,
-                presets = listOf(2048, 4096, 8192, 16384, 32768),
-                onSelect = { maxTokens = it },
-            )
-
-            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                OutlinedButton(onClick = { onReject(c) }, modifier = Modifier.weight(1f)) { Text("Reject") }
                 Button(
                     onClick = {
                         onApprove(
@@ -185,11 +206,15 @@ private fun AskContent(
                                 toolCalling = tools,
                                 maxTokens = maxTokens,
                                 speechToText = speechToText,
+                                textToSpeech = textToSpeech,
                             ),
                         )
                     },
                     modifier = Modifier.weight(1f),
-                ) { Text("Approve") }
+                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 12.dp),
+                ) {
+                    Text("Approve", maxLines = 1, softWrap = false)
+                }
             }
         }
     }

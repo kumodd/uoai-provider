@@ -22,6 +22,7 @@ import com.uoai.inference.ModelState
 import com.uoai.inference.RequestStatus
 import com.uoai.provider.ui.components.*
 import com.uoai.provider.ui.theme.ProviderThemeDefaults
+import com.uoai.tts.TtsModelLifecycleState
 import java.text.DateFormat
 import java.util.Date
 
@@ -29,14 +30,19 @@ import java.util.Date
 fun OverviewTab(
     state: DashboardUiState,
     asrState: SpeechSettingsUiState = SpeechSettingsUiState(),
+    ttsState: TtsUiState = TtsUiState(),
     onStartServer: () -> Unit,
     onStopServer: () -> Unit,
     onLoadModel: () -> Unit,
     onUnloadModel: () -> Unit,
+    onCancelDownload: () -> Unit = {},
     onLoadAsrModel: () -> Unit = {},
     onUnloadAsrModel: () -> Unit = {},
+    onCancelAsrDownload: () -> Unit = {},
+    onCancelTtsDownload: () -> Unit = {},
     onOpenModelTab: () -> Unit,
     onOpenSpeechTab: () -> Unit = {},
+    onOpenTtsTab: () -> Unit = {},
     onOpenClientsTab: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
@@ -211,14 +217,45 @@ fun OverviewTab(
             title = state.model.model?.name ?: "No Model Installed",
             icon = Icons.Rounded.SmartToy,
             subtitle = state.model.model?.let {
-                "${it.format?.uppercase() ?: "TASK"} · ${it.quantization?.uppercase() ?: "INT4"} · ${formatFileSize(it.fileSizeBytes)}"
-            } ?: "Open the Model tab to download or import Gemma 3",
+                "${it.format?.uppercase() ?: "LITERTLM"} · ${it.quantization?.uppercase() ?: "INT4"} · ${formatFileSize(it.fileSizeBytes)}"
+            } ?: "Open the Model tab to download Gemma 4 or Qwen",
             trailing = { StatusPill(modelLabel, modelBadgeColor) },
         ) {
-            state.model.loadProgress?.let { p ->
-                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                    LinearProgressIndicator(progress = { p }, modifier = Modifier.fillMaxWidth())
-                    Text("${(p * 100).toInt()}% completed", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            if (modelState == ModelState.DOWNLOADING) {
+                val p = state.model.loadProgress
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Text(
+                            text = buildString {
+                                append("Downloading ")
+                                append(state.model.downloadingFileName ?: "model")
+                                if (p != null) append(" · ${(p * 100).toInt()}%") else append("…")
+                            },
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.weight(1f),
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                        TextButton(
+                            onClick = onCancelDownload,
+                            colors = ButtonDefaults.textButtonColors(contentColor = MaterialTheme.colorScheme.error),
+                            contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp),
+                        ) { Text("Cancel") }
+                    }
+                    if (p != null) LinearProgressIndicator(progress = { p }, modifier = Modifier.fillMaxWidth())
+                    else LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
+                }
+            } else {
+                state.model.loadProgress?.let { p ->
+                    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                        LinearProgressIndicator(progress = { p }, modifier = Modifier.fillMaxWidth())
+                        Text("${(p * 100).toInt()}% completed", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
                 }
             }
             if (state.requiresReload) {
@@ -262,8 +299,39 @@ fun OverviewTab(
             subtitle = "${asrStatus.activePreset.profile.displayName} (${asrStatus.activePreset.profile.badgeLabel}) · Lang: ${asrState.settings.defaultLanguage} · Queue: ${asrState.queue.queued}",
             trailing = { StatusPill(asrStatus.state.name, asrBadgeColor) },
         ) {
-            asrStatus.downloadProgress?.let { p ->
-                LinearProgressIndicator(progress = { p }, modifier = Modifier.fillMaxWidth())
+            if (asrStatus.downloadingProfile != null) {
+                val p = asrStatus.downloadProgress
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Text(
+                            text = buildString {
+                                append("Downloading ")
+                                append(asrStatus.downloadingProfile?.displayName ?: "ASR model")
+                                if (p != null) append(" · ${(p * 100).toInt()}%") else append("…")
+                            },
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.weight(1f),
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                        TextButton(
+                            onClick = onCancelAsrDownload,
+                            colors = ButtonDefaults.textButtonColors(contentColor = MaterialTheme.colorScheme.error),
+                            contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp),
+                        ) { Text("Cancel") }
+                    }
+                    if (p != null) LinearProgressIndicator(progress = { p }, modifier = Modifier.fillMaxWidth())
+                    else LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
+                }
+            } else {
+                asrStatus.downloadProgress?.let { p ->
+                    LinearProgressIndicator(progress = { p }, modifier = Modifier.fillMaxWidth())
+                }
             }
             asrStatus.errorMessage?.let { err ->
                 Surface(color = sc.errorContainer, shape = MaterialTheme.shapes.small) {
@@ -288,6 +356,59 @@ fun OverviewTab(
                 }
                 TextButton(onClick = onOpenSpeechTab) {
                     Text("Configure Speech Recognition")
+                    Spacer(Modifier.width(4.dp))
+                    Icon(Icons.AutoMirrored.Rounded.ArrowForward, null, Modifier.size(16.dp))
+                }
+            }
+        }
+
+        // Offline Text-to-Speech (TTS) Card
+        val ttsSt = ttsState.status
+        val ttsColor = when (ttsSt.state) {
+            TtsModelLifecycleState.READY -> sc.ready
+            TtsModelLifecycleState.ERROR -> sc.error
+            TtsModelLifecycleState.DOWNLOADING,
+            TtsModelLifecycleState.VERIFYING,
+            TtsModelLifecycleState.EXTRACTING,
+            TtsModelLifecycleState.LOADING,
+            TtsModelLifecycleState.UNLOADING,
+            -> sc.warning
+            else -> sc.neutral
+        }
+        SectionCard(
+            title = "Text-to-Speech · ${ttsSt.loadedPreset?.displayName ?: ttsSt.selectedPreset.displayName}",
+            icon = Icons.Rounded.RecordVoiceOver,
+            subtitle = ttsState.hardware?.let {
+                "RAM ${"%.1f".format(it.availableSystemRamMb / 1024.0)}/${"%.1f".format(it.totalSystemRamMb / 1024.0)} GB · ${ttsSt.selectedPreset.precision.label}"
+            } ?: "On-device neural TTS (${ttsSt.selectedPreset.precision.label})",
+            trailing = { StatusPill(ttsSt.state.name, ttsColor) },
+        ) {
+            if (ttsSt.state == TtsModelLifecycleState.DOWNLOADING) {
+                val p = ttsSt.downloadProgress
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text(
+                        "Downloading ${ttsSt.selectedPreset.archiveFileName}" + (p?.let { " · ${(it * 100).toInt()}%" } ?: "…"),
+                        style = MaterialTheme.typography.bodySmall,
+                        modifier = Modifier.weight(1f),
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                    TextButton(
+                        onClick = onCancelTtsDownload,
+                        colors = ButtonDefaults.textButtonColors(contentColor = MaterialTheme.colorScheme.error),
+                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp),
+                    ) { Text("Cancel") }
+                }
+                if (p != null) LinearProgressIndicator(progress = { p }, modifier = Modifier.fillMaxWidth())
+                else LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
+            }
+            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
+                TextButton(onClick = onOpenTtsTab) {
+                    Text("Configure TTS & Hardware")
                     Spacer(Modifier.width(4.dp))
                     Icon(Icons.AutoMirrored.Rounded.ArrowForward, null, Modifier.size(16.dp))
                 }

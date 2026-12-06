@@ -26,15 +26,16 @@ import kotlin.math.roundToInt
 
 private enum class ModelCatalogFilter(val label: String) {
     RECOMMENDED("Recommended"),
-    GEMMA_4("All Gemma 4"),
+    GEMMA_4("Gemma 4"),
+    QWEN("Qwen (Small)"),
     CUSTOM("Custom"),
 }
 
 private val RECOMMENDED_PRESET_IDS = setOf(
     "gemma-4-e2b-std",
     "gemma-4-e2b-gpu",
-    "gemma-4-e4b-std",
-    "gemma-4-e4b-gpu",
+    "qwen-3-0.6b-lowram",
+    "qwen-3.5-0.8b-gpu",
 )
 
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
@@ -57,6 +58,7 @@ fun ModelSettingsTab(
     onSaveToken: (String) -> Unit,
     onClearToken: () -> Unit,
     onDownload: () -> Unit,
+    onCancelDownload: () -> Unit = {},
     onImport: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
@@ -119,7 +121,7 @@ fun ModelSettingsTab(
                         Text(
                             text = state.model.model?.let {
                                 "${it.version ?: it.format?.uppercase() ?: "Bundle"} · ${formatFileSize(it.fileSizeBytes)} · ${formatTokenShort(activeCtx)} ctx · $activeBackend"
-                            } ?: "Download a Gemma 4 model below to get started",
+                            } ?: "Download a Gemma 4 or Qwen model below to get started",
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                             maxLines = 2,
@@ -130,14 +132,44 @@ fun ModelSettingsTab(
                     StatusPill(stateLabel, badgeColor)
                 }
 
-                state.model.loadProgress?.let { p ->
-                    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                        LinearProgressIndicator(progress = { p }, modifier = Modifier.fillMaxWidth())
-                        Text("${(p * 100).toInt()}% downloaded", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                if (s == ModelState.DOWNLOADING) {
+                    val dlName = state.model.downloadingFileName ?: cfg.huggingFaceFile
+                    val p = state.model.loadProgress
+                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Text(
+                                text = buildString {
+                                    append("Downloading ")
+                                    append(dlName)
+                                    if (p != null) append(" · ${(p * 100).toInt()}%") else append("…")
+                                },
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.weight(1f),
+                            )
+                            TextButton(
+                                onClick = onCancelDownload,
+                                colors = ButtonDefaults.textButtonColors(contentColor = MaterialTheme.colorScheme.error),
+                                contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp),
+                            ) {
+                                Text("Cancel")
+                            }
+                        }
+                        if (p != null) {
+                            LinearProgressIndicator(progress = { p }, modifier = Modifier.fillMaxWidth())
+                        } else {
+                            LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
+                        }
                     }
-                } ?: if (busy) {
+                } else if (busy) {
                     LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
-                } else Unit
+                }
 
                 state.model.errorMessage?.let { err ->
                     Surface(color = sc.errorContainer, shape = MaterialTheme.shapes.small) {
@@ -267,8 +299,8 @@ fun ModelSettingsTab(
         SectionCard(
             title = "Download or Import",
             icon = Icons.Rounded.CloudDownload,
-            subtitle = if (catalogExpanded) "Gemma 4 LiteRT-LM open weights (no token required) · ${state.memory.availableStorageMb} MB free"
-            else "Tap to browse Gemma 4 variants or import a local .litertlm file",
+            subtitle = if (catalogExpanded) "Gemma 4 & Qwen LiteRT-LM open weights · ${state.memory.availableStorageMb} MB free"
+            else "Tap to browse Gemma 4 / Qwen or import a local .litertlm file",
             trailing = {
                 IconButton(onClick = { catalogExpanded = !catalogExpanded }) {
                     Icon(
@@ -305,7 +337,7 @@ fun ModelSettingsTab(
                             OutlinedTextField(
                                 value = customFile,
                                 onValueChange = { customFile = it; onUpdateHuggingFaceSource(customRepo, it) },
-                                label = { Text("Gemma 4 model file (.litertlm)") },
+                                label = { Text("LiteRT-LM model file (.litertlm)") },
                                 singleLine = true,
                                 modifier = Modifier.fillMaxWidth(),
                             )
@@ -314,6 +346,7 @@ fun ModelSettingsTab(
                             val presets = when (filter) {
                                 ModelCatalogFilter.RECOMMENDED -> ModelCatalog.ALL_PRESETS.filter { it.id in RECOMMENDED_PRESET_IDS }
                                 ModelCatalogFilter.GEMMA_4 -> ModelCatalog.byFamily(ModelFamily.GEMMA_4)
+                                ModelCatalogFilter.QWEN -> ModelCatalog.byFamily(ModelFamily.QWEN)
                                 ModelCatalogFilter.CUSTOM -> emptyList()
                             }
                             CompactPresetList(
@@ -380,7 +413,7 @@ fun ModelSettingsTab(
                     selectedPreset?.let { p ->
                         val sizeMb = p.approxSizeBytes / 1_048_576L
                         val lowStorage = state.memory.availableStorageMb in 1 until (sizeMb + 64)
-                        val lowRam = state.memory.deviceTotalMb in 1 until (p.minRecommendedRamGb * 1024L - 512L)
+                        val lowRam = state.memory.deviceTotalMb in 1 until (p.minRecommendedRamGb * 1024L - 768L)
                         if (lowStorage || lowRam) {
                             Surface(color = sc.warningContainer, shape = MaterialTheme.shapes.small) {
                                 Text(
@@ -397,14 +430,28 @@ fun ModelSettingsTab(
                     }
 
                     Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Button(
-                            onClick = onDownload,
-                            enabled = !busy && (!requiresToken || state.hasToken),
-                            modifier = Modifier.weight(1f),
-                        ) {
-                            Icon(Icons.Rounded.CloudDownload, null, Modifier.size(18.dp))
-                            Spacer(Modifier.width(6.dp))
-                            Text("Download")
+                        if (s == ModelState.DOWNLOADING) {
+                            OutlinedButton(
+                                onClick = onCancelDownload,
+                                colors = ButtonDefaults.outlinedButtonColors(contentColor = MaterialTheme.colorScheme.error),
+                                border = BorderStroke(1.dp, MaterialTheme.colorScheme.error.copy(alpha = 0.6f)),
+                                modifier = Modifier.weight(1f),
+                            ) {
+                                Icon(Icons.Rounded.Close, null, Modifier.size(18.dp))
+                                Spacer(Modifier.width(6.dp))
+                                val pct = state.model.loadProgress?.let { " (${(it * 100).toInt()}%)" }.orEmpty()
+                                Text("Cancel Download$pct", maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            }
+                        } else {
+                            Button(
+                                onClick = onDownload,
+                                enabled = !busy && (!requiresToken || state.hasToken),
+                                modifier = Modifier.weight(1f),
+                            ) {
+                                Icon(Icons.Rounded.CloudDownload, null, Modifier.size(18.dp))
+                                Spacer(Modifier.width(6.dp))
+                                Text("Download")
+                            }
                         }
                         OutlinedButton(
                             onClick = onImport,

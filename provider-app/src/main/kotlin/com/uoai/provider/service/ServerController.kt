@@ -16,6 +16,8 @@ import com.uoai.providerapi.AsrTempFileStore
 import com.uoai.providerapi.KtorLocalHttpServer
 import com.uoai.providerapi.external.ExternalAudioProviderClient
 import com.uoai.providerapi.external.ExternalAudioProviderRegistry
+import com.uoai.tts.TtsEngine
+import com.uoai.tts.TtsModelManager
 import javax.inject.Inject
 import javax.inject.Singleton
 
@@ -35,6 +37,8 @@ class ServerController @Inject constructor(
     hinglishModelManager: HinglishModelManager,
     externalAudioProviderRegistry: ExternalAudioProviderRegistry,
     externalAudioProviderClient: ExternalAudioProviderClient,
+    ttsEngine: TtsEngine,
+    ttsModelManager: TtsModelManager,
     db: AppDatabase,
 ) {
     val server = KtorLocalHttpServer(
@@ -51,6 +55,8 @@ class ServerController @Inject constructor(
         hinglishModelManager = hinglishModelManager,
         externalProviderRegistry = externalAudioProviderRegistry,
         externalProviderClient = externalAudioProviderClient,
+        ttsEngine = ttsEngine,
+        ttsModelManager = ttsModelManager,
         asrAuditLogger = { clientId, action, resource, status, details ->
             runCatching {
                 db.auditDao().insert(

@@ -34,6 +34,13 @@ import com.uoai.providerapi.external.ExternalAudioProviderClient
 import com.uoai.providerapi.external.ExternalAudioProviderRegistry
 import com.uoai.providerapi.external.Gemma4AudioTranscriber
 import com.uoai.providerapi.external.HttpExternalAudioProviderClient
+import com.uoai.tts.TtsEngine
+import com.uoai.tts.TtsInsufficientMemoryException
+import com.uoai.tts.TtsModelManager
+import com.uoai.tts.TtsModelNotReadyException
+import com.uoai.tts.TtsQueueFullException
+import com.uoai.tts.TtsRequestCancelledException
+import com.uoai.tts.TtsUnsupportedFeatureException
 import io.ktor.http.ContentType
 import io.ktor.http.HttpHeaders
 import io.ktor.http.HttpStatusCode
@@ -83,6 +90,8 @@ fun Application.providerApi(
     hinglishModelManager: HinglishModelManager? = null,
     externalProviderRegistry: ExternalAudioProviderRegistry = ExternalAudioProviderRegistry(),
     externalProviderClient: ExternalAudioProviderClient = HttpExternalAudioProviderClient(),
+    ttsEngine: TtsEngine? = null,
+    ttsModelManager: TtsModelManager? = null,
 ) {
     install(ContentNegotiation) { json(ApiJson) }
     install(StatusPages) {
@@ -113,6 +122,21 @@ fun Application.providerApi(
         }
         exception<AsrRequestCancelledException> { call, e ->
             call.respondError(HttpStatusCode.Conflict, "request_cancelled", "request_cancelled", e.message ?: "ASR request cancelled")
+        }
+        exception<TtsModelNotReadyException> { call, e ->
+            call.respondError(HttpStatusCode.ServiceUnavailable, "model_unavailable", "tts_model_not_ready", e.message ?: "TTS model not ready")
+        }
+        exception<TtsInsufficientMemoryException> { call, e ->
+            call.respondError(HttpStatusCode.ServiceUnavailable, "model_unavailable", "insufficient_memory", e.message ?: "Insufficient available RAM for TTS model")
+        }
+        exception<TtsUnsupportedFeatureException> { call, e ->
+            call.respondError(HttpStatusCode.BadRequest, "invalid_request_error", "unsupported_tts_feature", e.message ?: "Unsupported TTS feature")
+        }
+        exception<TtsRequestCancelledException> { call, e ->
+            call.respondError(HttpStatusCode.Conflict, "request_cancelled", "request_cancelled", e.message ?: "TTS request cancelled")
+        }
+        exception<TtsQueueFullException> { call, e ->
+            call.respondError(HttpStatusCode.TooManyRequests, "rate_limit_error", "queue_full", e.message ?: "TTS queue full")
         }
         exception<UnsupportedAudioFormatException> { call, e ->
             call.respondError(HttpStatusCode.BadRequest, "invalid_request_error", "unsupported_audio_format", e.message ?: "Unsupported audio format")
@@ -310,10 +334,10 @@ fun Application.providerApi(
                 val req = call.readJson<CancelRequest>(config.maxRequestBytes)
                 val rid = req.requestId?.takeIf { it.isNotBlank() }
                     ?: throw ApiException(HttpStatusCode.BadRequest, "invalid_request_error", "missing_request_id", "request_id is required")
-                val cancelled = owners[rid] == clientId && if (rid.startsWith("asr-") && asrEngine != null) {
-                    asrEngine.cancel(rid) || engine.cancel(rid)
-                } else {
-                    engine.cancel(rid)
+                val cancelled = owners[rid] == clientId && when {
+                    rid.startsWith("tts-") && ttsEngine != null -> ttsEngine.cancel(rid)
+                    rid.startsWith("asr-") && asrEngine != null -> asrEngine.cancel(rid) || engine.cancel(rid)
+                    else -> engine.cancel(rid)
                 }
                 call.respond(CancelResponse(rid, cancelled))
             }
@@ -334,6 +358,15 @@ fun Application.providerApi(
                     hinglishModelManager = hinglishModelManager,
                     externalProviderRegistry = externalProviderRegistry,
                     externalProviderClient = externalProviderClient,
+                )
+            }
+            if (ttsEngine != null && ttsModelManager != null) {
+                ttsRoutes(
+                    ttsEngine = ttsEngine,
+                    ttsModelManager = ttsModelManager,
+                    registry = registry,
+                    config = config,
+                    owners = owners,
                 )
             }
         }
@@ -373,7 +406,7 @@ internal suspend inline fun <reified T> ApplicationCall.readOptionalJson(maxByte
     catch (e: Exception) { throw ApiException(HttpStatusCode.BadRequest, "invalid_request_error", "invalid_json", "Malformed JSON: ${e.message?.lineSequence()?.first()}") }
 }
 
-private suspend inline fun <reified T> ApplicationCall.readJson(maxBytes: Int): T {
+internal suspend inline fun <reified T> ApplicationCall.readJson(maxBytes: Int): T {
     val declared = request.contentLength()
     if (declared != null && declared > maxBytes)
         throw ApiException(HttpStatusCode.PayloadTooLarge, "invalid_request_error", "request_too_large", "Body exceeds $maxBytes bytes")
@@ -395,6 +428,7 @@ private fun isAcceptedModelName(
     if (activeModel == null) return false
     if (requested == activeModel.id || requested == activeModel.name) return true
     if (requested == "gemma-4" && activeModel.id.startsWith("gemma-4")) return true
+    if (requested in setOf("qwen", "qwen3", "qwen3.5") && activeModel.id.startsWith("qwen")) return true
     return false
 }
 

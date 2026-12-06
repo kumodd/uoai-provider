@@ -2,6 +2,9 @@ package com.uoai.inference
 
 import com.uoai.inference.runtime.InferenceRuntime
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -10,6 +13,7 @@ import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import java.io.File
 import java.io.InputStream
+import java.util.concurrent.atomic.AtomicBoolean
 
 /**
  * Owns the lifecycle of the single shared model instance (FR-01).
@@ -24,6 +28,8 @@ class ModelManager(
     private val lock = Mutex()
     private val _status = MutableStateFlow(initialStatus())
     val status: StateFlow<ModelStatus> = _status.asStateFlow()
+    @Volatile private var activeDownloadJob: Job? = null
+    private val userCancelledDownload = AtomicBoolean(false)
 
     /**
      * The spec's state set has no "installed but not loaded" state, so that condition is represented as
@@ -35,55 +41,101 @@ class ModelManager(
     fun installedInfo(): ModelInfo? = repository.installed()
     fun listLocalModels(): List<ModelInfo> = repository.listLocalModels()
 
-    private fun set(state: ModelState, error: String? = null, progress: Float? = null) =
-        _status.update {
-            it.copy(
-                state = state,
-                errorMessage = error,
-                loadProgress = progress,
-                model = repository.installed() ?: it.model,
-                loadedConfig = runtime.loadedConfig,
-                supportsAudioInput = runtime.supportsAudioInput,
-            )
-        }
+    private fun idleOrReadyState(): ModelState =
+        if (runtime.isLoaded) ModelState.READY else ModelState.NOT_INSTALLED
+
+    private fun set(
+        state: ModelState,
+        error: String? = null,
+        progress: Float? = null,
+        downloadingFile: String? = if (state == ModelState.DOWNLOADING) _status.value.downloadingFileName else null,
+    ) = _status.update {
+        it.copy(
+            state = state,
+            errorMessage = error,
+            loadProgress = progress,
+            model = repository.installed() ?: it.model,
+            loadedConfig = runtime.loadedConfig,
+            supportsAudioInput = runtime.supportsAudioInput,
+            downloadingFileName = downloadingFile,
+        )
+    }
+
+    /** Cancels any active model download or local import before completion. */
+    fun cancelDownload(): Boolean {
+        val job = activeDownloadJob ?: return false
+        userCancelledDownload.set(true)
+        job.cancel(CancellationException("Model download cancelled by user"))
+        return true
+    }
 
     suspend fun downloadFromHuggingFace(source: HuggingFaceSource, token: String?, expectedSha256: String? = null) = lock.withLock {
         guardIdle()
         val target = File(repository.modelsDir(), source.fileName)
+        val part = File(target.parentFile, "${target.name}.part")
+        userCancelledDownload.set(false)
+        activeDownloadJob = currentCoroutineContext()[Job]
         try {
-            set(ModelState.DOWNLOADING, progress = 0f)
+            set(ModelState.DOWNLOADING, progress = 0f, downloadingFile = source.fileName)
             downloader.download(source, token, target) { d, t ->
-                _status.update { it.copy(loadProgress = t?.let { total -> d.toFloat() / total }) }
+                _status.update {
+                    it.copy(loadProgress = t?.takeIf { total -> total > 0 }?.let { total -> (d.toFloat() / total).coerceIn(0f, 1f) })
+                }
             }
             finishInstall(target, source.fileName, expectedSha256)
         } catch (e: CancellationException) {
-            set(ModelState.NOT_INSTALLED); throw e
+            if (userCancelledDownload.getAndSet(false)) {
+                part.delete()
+            }
+            set(idleOrReadyState(), error = null, progress = null, downloadingFile = null)
+            throw e
         } catch (e: Exception) {
-            set(ModelState.ERROR, e.message ?: "Download failed")
+            set(ModelState.ERROR, e.message ?: "Download failed", downloadingFile = null)
+        } finally {
+            activeDownloadJob = null
         }
     }
 
     suspend fun importModel(name: String, input: InputStream) = lock.withLock {
         guardIdle()
         val target = File(repository.modelsDir(), name)
+        userCancelledDownload.set(false)
+        activeDownloadJob = currentCoroutineContext()[Job]
         try {
-            set(ModelState.DOWNLOADING, progress = null)
-            input.use { i -> target.outputStream().use { o -> i.copyTo(o) } }
+            set(ModelState.DOWNLOADING, progress = null, downloadingFile = name)
+            input.use { src ->
+                target.outputStream().use { out ->
+                    val buf = ByteArray(64 * 1024)
+                    while (true) {
+                        currentCoroutineContext().ensureActive()
+                        val n = src.read(buf)
+                        if (n < 0) break
+                        out.write(buf, 0, n)
+                    }
+                }
+            }
             finishInstall(target, name, null)
+        } catch (e: CancellationException) {
+            target.delete()
+            set(idleOrReadyState(), error = null, progress = null, downloadingFile = null)
+            throw e
         } catch (e: Exception) {
-            target.delete(); set(ModelState.ERROR, e.message ?: "Import failed")
+            target.delete(); set(ModelState.ERROR, e.message ?: "Import failed", downloadingFile = null)
+        } finally {
+            userCancelledDownload.set(false)
+            activeDownloadJob = null
         }
     }
 
     private fun finishInstall(file: File, name: String, expectedSha: String?) {
-        set(ModelState.VERIFYING)
+        set(ModelState.VERIFYING, downloadingFile = name)
         if (!ModelIntegrity.looksLikeModel(file)) { file.delete(); set(ModelState.ERROR, "File is not a valid model bundle"); return }
         if (expectedSha != null && !ModelIntegrity.sha256(file).equals(expectedSha, ignoreCase = true)) {
             file.delete(); set(ModelState.ERROR, "Checksum mismatch; file deleted"); return
         }
         val info = FileModelRepository.buildInfo(file)
         repository.save(info, file)
-        set(ModelState.NOT_INSTALLED) // installed, awaiting load
+        set(idleOrReadyState()) // installed (or keeps loaded model ready)
     }
 
     /** Switches the active installed model (unloading the previous runtime first if loaded). */

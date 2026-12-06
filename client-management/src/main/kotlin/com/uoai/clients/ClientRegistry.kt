@@ -17,6 +17,10 @@ data class ClientPermissions(
     val speechToText: Boolean = true,
     /** Privileged permission allowing explicit /v1/audio/models/load and /unload. */
     val asrModelControl: Boolean = false,
+    /** Allows calling /v1/audio/speech and /v1/audio/tts/models. */
+    val textToSpeech: Boolean = true,
+    /** Privileged permission allowing explicit /v1/audio/tts/models/load and /unload. */
+    val ttsModelControl: Boolean = false,
 ) {
     companion object {
         val TOKEN_PRESETS = listOf(512, 1024, 2048, 4096, 8192, 16384, 32768)

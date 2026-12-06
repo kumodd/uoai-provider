@@ -32,6 +32,8 @@ import com.uoai.provider.presentation.PlaygroundTab
 import com.uoai.provider.presentation.PluginsTab
 import com.uoai.provider.presentation.SpeechSettingsScreen
 import com.uoai.provider.presentation.SpeechSettingsViewModel
+import com.uoai.provider.presentation.TtsSettingsScreen
+import com.uoai.provider.presentation.TtsViewModel
 import com.uoai.provider.presentation.VoiceCaptureEngine
 import com.uoai.provider.ui.components.StatusPill
 import com.uoai.provider.ui.theme.ProviderTheme
@@ -48,7 +50,8 @@ private enum class ProviderTab(val label: String, val title: String, val icon: I
 
 private enum class ModelsSubTab(val label: String, val icon: ImageVector) {
     LLM("LLM", Icons.Rounded.AutoAwesome),
-    SPEECH("Speech (ASR)", Icons.Rounded.GraphicEq),
+    SPEECH("ASR", Icons.Rounded.GraphicEq),
+    TTS("TTS", Icons.Rounded.RecordVoiceOver),
 }
 
 @AndroidEntryPoint
@@ -73,10 +76,12 @@ class MainActivity : ComponentActivity() {
 private fun ProviderMainShell(
     vm: DashboardViewModel = hiltViewModel(),
     asrVm: SpeechSettingsViewModel = hiltViewModel(),
+    ttsVm: TtsViewModel = hiltViewModel(),
 ) {
     val context = LocalContext.current
     val state by vm.state.collectAsStateWithLifecycle()
     val asrState by asrVm.state.collectAsStateWithLifecycle()
+    val ttsState by ttsVm.state.collectAsStateWithLifecycle()
     val sc = ProviderThemeDefaults.statusColors
     var currentTab by rememberSaveable { mutableStateOf(ProviderTab.OVERVIEW) }
     var modelsSubTab by rememberSaveable { mutableStateOf(ModelsSubTab.LLM) }
@@ -88,6 +93,22 @@ private fun ProviderMainShell(
     }
     val audioPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         uri?.let { asrVm.runAudioFile(it, pendingAsrLanguage, pendingCaptureEngine) }
+    }
+    val ttsCloneRefPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        uri?.let(ttsVm::loadReferenceWavUri)
+    }
+    val ttsExportLauncher = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("*/*")) { uri ->
+        uri?.let(ttsVm::exportToUri)
+    }
+    val ttsSaveRecordedLauncher = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("audio/wav")) { uri ->
+        uri?.let(ttsVm::exportRecordedVoiceToUri)
+    }
+    val ttsMicPermLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
+        if (granted) {
+            ttsVm.startVoiceRecording()
+        } else {
+            ttsVm.reportMicPermissionDenied()
+        }
     }
     val micPermLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
         if (granted) {
@@ -141,18 +162,26 @@ private fun ProviderMainShell(
             ProviderTab.OVERVIEW -> OverviewTab(
                 state = state,
                 asrState = asrState,
+                ttsState = ttsState,
                 onStartServer = vm::startServer,
                 onStopServer = vm::stopServer,
                 onLoadModel = vm::load,
                 onUnloadModel = vm::unload,
+                onCancelDownload = vm::cancelDownload,
                 onLoadAsrModel = { asrVm.loadModel(null) },
                 onUnloadAsrModel = asrVm::unloadModel,
+                onCancelAsrDownload = asrVm::cancelDownload,
+                onCancelTtsDownload = ttsVm::cancelDownload,
                 onOpenModelTab = {
                     modelsSubTab = ModelsSubTab.LLM
                     currentTab = ProviderTab.MODEL
                 },
                 onOpenSpeechTab = {
                     modelsSubTab = ModelsSubTab.SPEECH
+                    currentTab = ProviderTab.MODEL
+                },
+                onOpenTtsTab = {
+                    modelsSubTab = ModelsSubTab.TTS
                     currentTab = ProviderTab.MODEL
                 },
                 onOpenClientsTab = { currentTab = ProviderTab.CLIENTS },
@@ -199,6 +228,7 @@ private fun ProviderMainShell(
                         onSaveToken = vm::saveToken,
                         onClearToken = vm::clearToken,
                         onDownload = vm::download,
+                        onCancelDownload = vm::cancelDownload,
                         onImport = { picker.launch(arrayOf("*/*")) },
                     )
                     ModelsSubTab.SPEECH -> SpeechSettingsScreen(
@@ -226,6 +256,49 @@ private fun ProviderMainShell(
                         onUpdateCoexistencePolicy = asrVm::updateCoexistencePolicy,
                         onUpdateMaxThreads = asrVm::updateMaxThreads,
                         onClearTempCache = asrVm::clearTempAudioCache,
+                    )
+                    ModelsSubTab.TTS -> TtsSettingsScreen(
+                        state = ttsState,
+                        onRefreshHardware = ttsVm::refreshHardwareAndRecommendation,
+                        onSelectFamily = ttsVm::selectFamily,
+                        onSelectPrecision = ttsVm::selectPrecision,
+                        onToggleSamplePreview = ttsVm::toggleSamplePreview,
+                        onToggleMemoryOverride = ttsVm::setMemoryOverride,
+                        onDownload = ttsVm::downloadSelected,
+                        onCancelDownload = ttsVm::cancelDownload,
+                        onLoad = ttsVm::loadSelected,
+                        onUnload = ttsVm::unload,
+                        onDelete = ttsVm::deleteSelected,
+                        onSelectLanguage = ttsVm::selectLanguage,
+                        onSelectVoice = ttsVm::selectVoice,
+                        onUpdateSpeed = ttsVm::updateSpeed,
+                        onUpdateSampleRate = ttsVm::updateSampleRate,
+                        onUpdateFormat = ttsVm::updateOutputFormat,
+                        onUpdateInputText = ttsVm::updateInputText,
+                        onUpdateRecordPromptText = ttsVm::updateRecordPromptText,
+                        onSyncRecordPromptWithSpeakText = ttsVm::syncRecordPromptWithSpeakText,
+                        onStartVoiceRecording = {
+                            val hasPerm = ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) ==
+                                PackageManager.PERMISSION_GRANTED
+                            if (hasPerm) {
+                                ttsVm.startVoiceRecording()
+                            } else {
+                                ttsMicPermLauncher.launch(Manifest.permission.RECORD_AUDIO)
+                            }
+                        },
+                        onStopVoiceRecording = ttsVm::stopVoiceRecording,
+                        onReplayRecordedVoice = ttsVm::replayRecordedVoice,
+                        onSaveRecordedVoice = { ttsSaveRecordedLauncher.launch("uoai-recorded-voice.wav") },
+                        onPickReferenceAudio = { ttsCloneRefPicker.launch(arrayOf("audio/wav", "audio/x-wav", "*/*")) },
+                        onClearReferenceAudio = ttsVm::clearReferenceAudio,
+                        onSpeakStream = { ttsVm.synthesizeAndPlay(streamPlayback = true) },
+                        onStopOrCancel = ttsVm::cancelSynthesisOrPlayback,
+                        onReplay = ttsVm::replayLastAudio,
+                        onExport = {
+                            val ext = ttsState.outputFormat.extension
+                            ttsExportLauncher.launch("uoai-tts-${ttsState.status.selectedPreset.id}.$ext")
+                        },
+                        onRunBenchmarks = ttsVm::runBenchmarks,
                     )
                 }
             }

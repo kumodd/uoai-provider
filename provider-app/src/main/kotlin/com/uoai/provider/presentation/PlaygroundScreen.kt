@@ -781,20 +781,38 @@ private fun VoicePlaygroundContent(
                                 }
                             }
                         } else {
-                            // Download prompt inline if user selected an uninstalled Hinglish engine
+                            // Download or cancel prompt inline if user selected an uninstalled Hinglish engine
                             if (selectedCactusKind != null && !selectedCactusInstalled && selectedCactusSpec != null) {
-                                Button(
-                                    onClick = { onDownloadHinglishModel(selectedCactusKind) },
-                                    enabled = hSt.downloadingKind == null && hSt.verifyingKind == null,
-                                    modifier = Modifier.fillMaxWidth(),
-                                ) {
-                                    Icon(Icons.Rounded.CloudDownload, null, Modifier.size(18.dp))
-                                    Spacer(Modifier.width(6.dp))
-                                    Text(
-                                        "Download ${selectedCactusSpec.displayName} (${formatFileSize(selectedCactusSpec.exactSizeBytes)})",
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis,
-                                    )
+                                if (hSt.downloadingKind == selectedCactusKind) {
+                                    OutlinedButton(
+                                        onClick = onCancelHinglishDownload,
+                                        colors = ButtonDefaults.outlinedButtonColors(contentColor = MaterialTheme.colorScheme.error),
+                                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.error.copy(alpha = 0.6f)),
+                                        modifier = Modifier.fillMaxWidth(),
+                                    ) {
+                                        Icon(Icons.Rounded.Close, null, Modifier.size(18.dp))
+                                        Spacer(Modifier.width(6.dp))
+                                        val pct = hSt.downloadProgress?.let { " (${(it * 100).toInt()}%)" }.orEmpty()
+                                        Text(
+                                            "Cancel ${selectedCactusSpec.displayName} Download$pct",
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
+                                        )
+                                    }
+                                } else {
+                                    Button(
+                                        onClick = { onDownloadHinglishModel(selectedCactusKind) },
+                                        enabled = hSt.downloadingKind == null && hSt.verifyingKind == null,
+                                        modifier = Modifier.fillMaxWidth(),
+                                    ) {
+                                        Icon(Icons.Rounded.CloudDownload, null, Modifier.size(18.dp))
+                                        Spacer(Modifier.width(6.dp))
+                                        Text(
+                                            "Download ${selectedCactusSpec.displayName} (${formatFileSize(selectedCactusSpec.exactSizeBytes)})",
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
+                                        )
+                                    }
                                 }
                             } else {
                                 // Primary ASR / Compare action row

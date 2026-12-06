@@ -3,6 +3,7 @@ package com.uoai.inference
 /** Model family shown in the provider's model installer/switcher UI. */
 enum class ModelFamily(val label: String) {
     GEMMA_4("Gemma 4"),
+    QWEN("Qwen"),
 }
 
 /** Underlying runtime engine required by a model bundle. */
@@ -10,7 +11,7 @@ enum class ModelRuntimeKind(val label: String) {
     LITERT_LM("LiteRT-LM"),
 }
 
-/** Metadata describing an officially packaged Hugging Face Gemma 4 bundle. */
+/** Metadata describing an officially packaged Hugging Face LiteRT-LM bundle. */
 data class ModelVariantPreset(
     val id: String,
     val family: ModelFamily,
@@ -28,7 +29,7 @@ data class ModelVariantPreset(
     val supportsAudioInput: Boolean = false,
 )
 
-/** Catalog of all official Gemma 4 LiteRT-LM models and supported variants. */
+/** Catalog of all official Gemma 4 and compact Qwen LiteRT-LM models and supported variants. */
 object ModelCatalog {
     val ALL_PRESETS: List<ModelVariantPreset> = listOf(
         // --- Gemma 4 E2B (Effective 2B — Multimodal Audio + Text) ---
@@ -228,6 +229,68 @@ object ModelCatalog {
             gated = false,
             recommendedBackend = AcceleratorBackend.GPU,
         ),
+
+        // --- Qwen Smallest & Compact LiteRT-LM Variants (Text) ---
+        ModelVariantPreset(
+            id = "qwen-3-0.6b-lowram",
+            family = ModelFamily.QWEN,
+            tier = "0.6B",
+            label = "Qwen 3 0.6B · Low-RAM Direct (No-Think)",
+            subtitle = "331 MiB · Apache-2.0 · Smallest ultra-low RAM (~760 MB) & fast replies",
+            repo = "litert-community/Qwen3-0.6B-int4",
+            fileName = "qwen3_0.6b_nothink_q4_block32_ekv1280.litertlm",
+            approxSizeBytes = 347_251_840L,
+            minRecommendedRamGb = 3,
+            maxContextTokens = 1_280,
+            runtime = ModelRuntimeKind.LITERT_LM,
+            gated = false,
+            recommendedBackend = AcceleratorBackend.AUTO,
+        ),
+        ModelVariantPreset(
+            id = "qwen-3-0.6b-gpu",
+            family = ModelFamily.QWEN,
+            tier = "0.6B",
+            label = "Qwen 3 0.6B · INT4 Dynamic (GPU/CPU)",
+            subtitle = "328 MiB · Apache-2.0 · Smallest file size, 32K KV, GPU composites",
+            repo = "litert-community/Qwen3-0.6B",
+            fileName = "Qwen3-0.6B_dynamic_wi4b32_afp32.litertlm",
+            approxSizeBytes = 343_490_560L,
+            minRecommendedRamGb = 4,
+            maxContextTokens = 32_768,
+            runtime = ModelRuntimeKind.LITERT_LM,
+            gated = false,
+            recommendedBackend = AcceleratorBackend.AUTO,
+        ),
+        ModelVariantPreset(
+            id = "qwen-3.5-0.8b-gpu",
+            family = ModelFamily.QWEN,
+            tier = "0.8B",
+            label = "Qwen 3.5 0.8B · INT8 GPU (Hybrid)",
+            subtitle = "847 MiB · Apache-2.0 · Best sub-1B Qwen reasoning (LiteRT-LM 0.19)",
+            repo = "litert-community/Qwen3.5-0.8B",
+            fileName = "Qwen3.5-0.8B_int8_gpu_composite_v0190.litertlm",
+            approxSizeBytes = 888_373_248L,
+            minRecommendedRamGb = 4,
+            maxContextTokens = 4_096,
+            runtime = ModelRuntimeKind.LITERT_LM,
+            gated = false,
+            recommendedBackend = AcceleratorBackend.GPU,
+        ),
+        ModelVariantPreset(
+            id = "qwen-3.5-0.8b-cpu",
+            family = ModelFamily.QWEN,
+            tier = "0.8B",
+            label = "Qwen 3.5 0.8B · INT8 (CPU / Universal)",
+            subtitle = "920 MiB · Apache-2.0 · High-accuracy CPU-safe hybrid model",
+            repo = "litert-community/Qwen3.5-0.8B",
+            fileName = "Qwen3.5-0.8B_int8.litertlm",
+            approxSizeBytes = 964_657_152L,
+            minRecommendedRamGb = 4,
+            maxContextTokens = 4_096,
+            runtime = ModelRuntimeKind.LITERT_LM,
+            gated = false,
+            recommendedBackend = AcceleratorBackend.CPU,
+        ),
     )
 
     fun byFamily(family: ModelFamily): List<ModelVariantPreset> =
@@ -237,6 +300,9 @@ object ModelCatalog {
         ALL_PRESETS.firstOrNull {
             it.repo.equals(repo.trim(), ignoreCase = true) && it.fileName.equals(fileName.trim(), ignoreCase = true)
         }
+
+    fun findByFileName(fileName: String): ModelVariantPreset? =
+        ALL_PRESETS.firstOrNull { it.fileName.equals(fileName.trim(), ignoreCase = true) }
 
     fun requiresHfToken(repo: String, fileName: String): Boolean =
         findPreset(repo, fileName)?.gated ?: false
@@ -249,7 +315,11 @@ object ModelCatalog {
             lower.contains("gemma-4-12b") || lower.contains("gemma4-12b") -> "gemma-4-12b"
             lower.contains("gemma-4-26b") || lower.contains("gemma4-26b") -> "gemma-4-26b-a4b"
             lower.contains("gemma-4-31b") || lower.contains("gemma4-31b") -> "gemma-4-31b"
-            else -> lower.substringBeforeLast('.').replace(Regex("[^a-z0-9._-]"), "-").ifBlank { "gemma-4" }
+            lower.contains("qwen3.5-0.8b") || lower.contains("qwen3_5_0.8b") -> "qwen3.5-0.8b"
+            lower.contains("qwen3-0.6b") || lower.contains("qwen3_0.6b") -> "qwen3-0.6b"
+            lower.contains("qwen3-1.7b") || lower.contains("qwen3_1.7b") -> "qwen3-1.7b"
+            lower.contains("qwen2.5-1.5b") -> "qwen2.5-1.5b"
+            else -> lower.substringBeforeLast('.').replace(Regex("[^a-z0-9._-]"), "-").ifBlank { "local-model" }
         }
     }
 }

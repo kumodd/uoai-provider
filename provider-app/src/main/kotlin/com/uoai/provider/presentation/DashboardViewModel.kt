@@ -98,6 +98,7 @@ class DashboardViewModel @Inject constructor(
     private val dispatchers: DispatcherProvider,
 ) : ViewModel() {
     private val local = MutableStateFlow(LocalDashboardState(hasToken = vault.get(TOKEN) != null))
+    private var downloadJob: Job? = null
     private var testJob: Job? = null
     private var testId: String? = null
 
@@ -200,13 +201,26 @@ class DashboardViewModel @Inject constructor(
     }
 
     fun download() {
+        val s = manager.status.value.state
+        if (s == ModelState.DOWNLOADING || s == ModelState.VERIFYING || s == ModelState.LOADING) return
         val cfg = settingsRepo.settings.value
-        viewModelScope.launch(dispatchers.io) {
+        val preset = com.uoai.inference.ModelCatalog.findPreset(cfg.huggingFaceRepo, cfg.huggingFaceFile)
+        downloadJob = viewModelScope.launch(dispatchers.io) {
             manager.downloadFromHuggingFace(
                 HuggingFaceSource(repo = cfg.huggingFaceRepo, fileName = cfg.huggingFaceFile),
                 vault.get(TOKEN),
             )
+            // Respect lower max context cap for constrained models such as Qwen3 0.6B ekv1280
+            if (preset != null && settingsRepo.settings.value.contextWindowTokens > preset.maxContextTokens) {
+                settingsRepo.update { it.withContextWindow(preset.maxContextTokens) }
+            }
         }
+    }
+
+    fun cancelDownload() {
+        manager.cancelDownload()
+        downloadJob?.cancel()
+        downloadJob = null
     }
 
     fun import(uri: Uri) {

@@ -227,8 +227,9 @@ Lists the installed/active model managed by the provider and its configured/acti
   ]
 }
 ```
-Supported model IDs derived from installed Gemma 4 LiteRT-LM bundles:
+Supported model IDs derived from installed LiteRT-LM bundles:
 - **Gemma 4 (LiteRT-LM):** `gemma-4-e2b` *(Audio + Text)*, `gemma-4-e4b` *(Audio + Text)*, `gemma-4-12b`, `gemma-4-26b-a4b`, `gemma-4-31b` (also accepts family alias `"gemma-4"`, `"auto"`, or `"default"`).
+- **Qwen Small (LiteRT-LM):** `qwen3-0.6b`, `qwen3.5-0.8b` (also accepts family aliases `"qwen"`, `"qwen3"`, `"qwen3.5"`, `"auto"`, or `"default"`).
 
 If no model is installed yet, `data` is `[]`.
 

@@ -19,6 +19,7 @@ import kotlinx.serialization.Serializable
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
 import java.io.File
+import java.util.concurrent.atomic.AtomicBoolean
 
 @Serializable
 data class InstalledHinglishModel(
@@ -71,6 +72,7 @@ class HinglishModelManager(
     private val downloadLock = Mutex()
     private val runtimeLock = Mutex()
     @Volatile private var activeDownloadJob: Job? = null
+    private val userCancelledDownload = AtomicBoolean(false)
 
     private val _status = MutableStateFlow(HinglishModelsStatus(installed = discoverInstalled()))
     val status: StateFlow<HinglishModelsStatus> = _status.asStateFlow()
@@ -138,6 +140,8 @@ class HinglishModelManager(
             return@withLock
         }
 
+        val part = File(target.parentFile, "${target.name}.part")
+        userCancelledDownload.set(false)
         activeDownloadJob = currentCoroutineContext()[Job]
         try {
             _status.update {
@@ -194,11 +198,15 @@ class HinglishModelManager(
                 )
             }
         } catch (e: CancellationException) {
+            if (userCancelledDownload.getAndSet(false)) {
+                part.delete()
+            }
             _status.update {
                 it.copy(
                     downloadingKind = null,
                     downloadProgress = null,
                     verifyingKind = null,
+                    errorMessage = null,
                     installed = discoverInstalled(),
                 )
             }
@@ -213,12 +221,14 @@ class HinglishModelManager(
                 )
             }
         } finally {
+            userCancelledDownload.set(false)
             activeDownloadJob = null
         }
     }
 
     fun cancelDownload(): Boolean {
         val job = activeDownloadJob ?: return false
+        userCancelledDownload.set(true)
         job.cancel(CancellationException("Download cancelled by user"))
         return true
     }

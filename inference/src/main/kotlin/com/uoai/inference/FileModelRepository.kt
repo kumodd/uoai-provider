@@ -58,7 +58,7 @@ class FileModelRepository(private val dir: File) : ModelRepository {
         fun buildInfo(file: File): ModelInfo {
             val ext = file.extension
             val name = file.name
-            val quant = Regex("(int4|int8|q4|q8|f32|e2b|e4b|12b|26b|31b)", RegexOption.IGNORE_CASE)
+            val quant = Regex("(int4|int8|wi4b?32?|wi8|q4|q8|f32|e2b|e4b|0\\.6b|0\\.8b|12b|26b|31b)", RegexOption.IGNORE_CASE)
                 .find(name)?.value
                 ?: "QAT-INT4"
             return ModelInfo(

@@ -483,3 +483,34 @@ All errors use the standard JSON envelope:
 | `502` | `external_provider_unreachable` / `external_provider_http_*` | External upstream endpoint failed or returned non-2xx HTTP status |
 | `503` | `model_not_ready` / `asr_model_not_ready` / `insufficient_memory` / `thermal_throttled` | Selected local model is not loaded or device resource guard triggered |
 | `504` | `request_timeout` / `external_provider_timeout` | Local inference or external upstream request exceeded timeout |
+
+---
+
+## 8. Offline Text-to-Speech (TTS) Endpoints (`sherpa-onnx`)
+
+UOAI Provider exposes local offline neural TTS synthesis (Piper Hindi/English/Malayalam VITS, Kokoro Multilingual v1.0, and PocketTTS zero-shot voice cloning) with hardware-aware INT8/FP32 memory recommendations.
+
+| Method | Path | Auth | Required Permission | Purpose |
+|---|---|---|---|---|
+| `GET` | `/v1/audio/tts/models` | Bearer | `text_to_speech` | Hardware snapshot, installed/available INT8 & FP32 TTS models, voices, languages, and compatibility |
+| `GET` | `/v1/audio/tts/recommend?family=<id>` | Bearer | `text_to_speech` | Runtime RAM/VRAM compatibility table & safest recommended quantization |
+| `POST` | `/v1/audio/speech` | Bearer | `text_to_speech` (+ `streaming` if `stream=true`) | Synthesize speech (`wav`, `pcm`, `f32le`) with optional streaming & PocketTTS voice cloning |
+| `POST` | `/v1/audio/tts/models/load` | Bearer | `tts_model_control` | Load an installed TTS model (blocked if available RAM is insufficient unless `override_memory_guard=true`) |
+| `POST` | `/v1/audio/tts/models/unload` | Bearer | `tts_model_control` | Unload active TTS runtime and release RAM |
+
+### Example `POST /v1/audio/speech`
+
+```json
+{
+  "model": "piper-hi-pratham-int8",
+  "input": "नमस्ते, ऑफलाइन टेक्स्ट टू स्पीच तैयार है।",
+  "language": "hi",
+  "voice": "Pratham",
+  "speed": 1.0,
+  "response_format": "wav",
+  "sample_rate": 22050,
+  "stream": false
+}
+```
+
+Response headers include `X-UOAI-TTS-Model`, `X-UOAI-TTS-Precision`, `X-UOAI-TTS-Sample-Rate`, `X-UOAI-TTS-TTFA-Ms`, `X-UOAI-TTS-Total-Ms`, and `X-UOAI-TTS-Peak-RSS-Mb`.

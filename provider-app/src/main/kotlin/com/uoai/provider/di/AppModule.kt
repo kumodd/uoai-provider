@@ -49,6 +49,15 @@ import com.uoai.providerapi.external.ExternalAudioProviderClient
 import com.uoai.providerapi.external.ExternalAudioProviderRegistry
 import com.uoai.providerapi.external.ExternalSecretStore
 import com.uoai.providerapi.external.HttpExternalAudioProviderClient
+import com.uoai.tts.DefaultTtsEngine
+import com.uoai.tts.SherpaOnnxTtsProvider
+import com.uoai.tts.TtsEngine
+import com.uoai.tts.TtsModelManager
+import com.uoai.tts.TtsProvider
+import com.uoai.tts.audio.TtsAudioPlayer
+import com.uoai.tts.audio.TtsVoiceRecorder
+import com.uoai.tts.hardware.AndroidTtsHardwareDetector
+import com.uoai.tts.hardware.TtsHardwareDetector
 import dagger.Module
 import dagger.Provides
 import dagger.hilt.InstallIn
@@ -200,4 +209,35 @@ object AppModule {
 
     @Provides @Singleton fun externalAudioProviderClient(): ExternalAudioProviderClient =
         HttpExternalAudioProviderClient()
+
+    // --- Offline Text-to-Speech (TTS via sherpa-onnx + piper-phonemize) ---
+    @Provides @Singleton fun ttsHardwareDetector(monitor: DeviceResourceMonitor): TtsHardwareDetector =
+        AndroidTtsHardwareDetector(monitor)
+
+    @Provides @Singleton fun ttsProvider(@ApplicationContext c: Context): TtsProvider =
+        SherpaOnnxTtsProvider(c)
+
+    @Provides @Singleton fun ttsModelManager(
+        @ApplicationContext c: Context,
+        provider: TtsProvider,
+        hardwareDetector: TtsHardwareDetector,
+        @AppScope scope: CoroutineScope,
+        coordinator: ComputeResourceCoordinator,
+    ): TtsModelManager = TtsModelManager(
+        modelsDir = File(c.filesDir, "tts_models"),
+        provider = provider,
+        hardwareDetector = hardwareDetector,
+        scope = scope,
+        resourceCoordinator = coordinator,
+    )
+
+    @Provides @Singleton fun ttsEngine(
+        manager: TtsModelManager,
+        provider: TtsProvider,
+        @AppScope scope: CoroutineScope,
+    ): TtsEngine = DefaultTtsEngine(manager, provider, scope)
+
+    @Provides @Singleton fun ttsAudioPlayer(): TtsAudioPlayer = TtsAudioPlayer()
+
+    @Provides @Singleton fun ttsVoiceRecorder(): TtsVoiceRecorder = TtsVoiceRecorder()
 }
