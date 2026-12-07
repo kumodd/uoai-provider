@@ -1,45 +1,56 @@
 # UOAI Provider (com.uoai.provider) Release R8 / ProGuard Rules
 
-# Serialization attributes & annotations
+# Serialization & reflection metadata required by Kotlinx Serialization / Room / Retrofit-like signatures
 -keepattributes *Annotation*,InnerClasses,Signature,EnclosingMethod,RuntimeVisibleAnnotations,RuntimeVisibleParameterAnnotations
 
-# Preserve Kotlinx Serialization companion serializers across all UOAI modules
+# Preserve Kotlinx Serialization models & generated companion serializers across all UOAI modules
+-keep @kotlinx.serialization.Serializable class com.uoai.** { *; }
 -keepclassmembers class com.uoai.** {
     *** Companion;
     kotlinx.serialization.KSerializer serializer(...);
 }
 -keep,includedescriptorclasses class com.uoai.**$$serializer { *; }
 
-# Keep public & serialized models across DTO, inference, asr, plugins, client management, and core
--keep class com.uoai.providerapi.dto.** { *; }
--keep class com.uoai.inference.** { *; }
--keep class com.uoai.asr.** { *; }
--keep class com.uoai.core.resources.** { *; }
--keep class com.uoai.plugins.models.** { *; }
--keep class com.uoai.clients.** { *; }
--keep class com.uoai.core.database.** { *; }
-
-# Keep Room DB implementations and Hilt/Service/Activity entry points intact
+# Keep Room databases, entities, and DAOs intact
 -keep class * extends androidx.room.RoomDatabase
+-keep @androidx.room.Entity class com.uoai.** { *; }
+-keep @androidx.room.Dao interface com.uoai.** { *; }
+
+# Keep manifest entry points
 -keep class com.uoai.provider.registration.RegistrationActivity { *; }
 -keep class com.uoai.provider.service.ProviderService { *; }
 
-# Keep JNI native methods and LiteRT-LM inference runtime adapters
+# Keep JNI native methods and LiteRT-LM runtime / callback classes (exclude unused ReflectionTool/Tool* so R8 strips kotlin-reflect)
 -keepclasseswithmembernames,includedescriptorclasses class * {
     native <methods>;
 }
--keep class com.google.ai.edge.litertlm.** { *; }
--keep class com.google.protobuf.** { *; }
+-keep class !com.google.ai.edge.litertlm.ReflectionTool*, !com.google.ai.edge.litertlm.Tool**, com.google.ai.edge.litertlm.** { *; }
+-keepclassmembers class * extends com.google.protobuf.GeneratedMessageLite {
+    *** newBuilder(...);
+    *** parseFrom(...);
+}
 
-# Keep Ktor CIO HTTP/SSE server internals reflected by coroutines / serialization
--keep class io.ktor.** { *; }
--keepclassmembers class io.ktor.** { *; }
+# Keep Ktor ServiceLoader SPI providers & volatile AtomicFU fields (Ktor's bundled ktor.pro handles core volatile fields)
+-keep class io.ktor.client.engine.okhttp.OkHttpEngineContainer { *; }
+-keep class io.ktor.serialization.kotlinx.json.KotlinxSerializationJsonExtensionProvider { *; }
+-keepclassmembers class io.ktor.server.cio.** {
+    volatile <fields>;
+}
+
+# Strip verbose / debug logging in release builds
+-assumenosideeffects class android.util.Log {
+    public static boolean isLoggable(java.lang.String, int);
+    public static int v(...);
+    public static int d(...);
+    public static int i(...);
+}
 
 # Benign optional JVM / server logging warnings on Android
 -dontwarn org.slf4j.**
 -dontwarn ch.qos.logback.**
 -dontwarn io.ktor.**
 -dontwarn kotlinx.atomicfu.**
+-dontwarn org.fusesource.jansi.**
 -dontwarn com.google.errorprone.**
 -dontwarn org.checkerframework.**
 -dontwarn com.google.j2objc.**

@@ -20,8 +20,8 @@ import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.viewmodel.compose.viewModel
 import com.uoai.clients.ClientInfo
 import com.uoai.clients.ClientPermissions
 import com.uoai.clients.ClientStatus
@@ -41,7 +41,7 @@ private enum class ClientFilter(val label: String) {
 @Composable
 fun ClientsTab(
     modifier: Modifier = Modifier,
-    vm: ClientsViewModel = hiltViewModel(),
+    vm: ClientsViewModel = viewModel(),
 ) {
     val rows by vm.clients.collectAsStateWithLifecycle()
     var filter by remember { mutableStateOf(ClientFilter.ALL) }

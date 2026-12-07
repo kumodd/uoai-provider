@@ -38,8 +38,8 @@ import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
 import androidx.core.content.FileProvider
 import java.io.File
-import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.viewmodel.compose.viewModel
 import com.uoai.inference.ModelState
 import com.uoai.provider.chat.ChatUiSession
 import com.uoai.provider.presentation.ChatViewModel
@@ -98,10 +98,10 @@ class MainActivity : ComponentActivity() {
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun ProviderMainShell(
-    vm: DashboardViewModel = hiltViewModel(),
-    chatVm: ChatViewModel = hiltViewModel(),
-    asrVm: SpeechSettingsViewModel = hiltViewModel(),
-    ttsVm: TtsViewModel = hiltViewModel(),
+    vm: DashboardViewModel = viewModel(),
+    chatVm: ChatViewModel = viewModel(),
+    asrVm: SpeechSettingsViewModel = viewModel(),
+    ttsVm: TtsViewModel = viewModel(),
 ) {
     val context = LocalContext.current
     @Suppress("DEPRECATION")

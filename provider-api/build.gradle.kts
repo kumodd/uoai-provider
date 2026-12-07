@@ -27,11 +27,21 @@ dependencies {
     api(project(":tts"))
     api(project(":client-management"))
     api(project(":plugins"))
-    implementation(libs.ktor.server.core)
-    implementation(libs.ktor.server.cio)
-    implementation(libs.ktor.server.content.negotiation)
-    implementation(libs.ktor.server.sse)
-    implementation(libs.ktor.server.status.pages)
+    implementation(libs.ktor.server.core) {
+        exclude(group = "org.fusesource.jansi", module = "jansi")
+    }
+    implementation(libs.ktor.server.cio) {
+        exclude(group = "org.fusesource.jansi", module = "jansi")
+    }
+    implementation(libs.ktor.server.content.negotiation) {
+        exclude(group = "org.fusesource.jansi", module = "jansi")
+    }
+    implementation(libs.ktor.server.sse) {
+        exclude(group = "org.fusesource.jansi", module = "jansi")
+    }
+    implementation(libs.ktor.server.status.pages) {
+        exclude(group = "org.fusesource.jansi", module = "jansi")
+    }
     implementation(libs.ktor.serialization.json)
     testImplementation(libs.ktor.server.test.host)
     testImplementation(project(":inference"))

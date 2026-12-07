@@ -14,8 +14,8 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.unit.dp
-import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.viewmodel.compose.viewModel
 import com.uoai.provider.ui.components.SectionCard
 import com.uoai.provider.ui.components.StatusPill
 import com.uoai.provider.ui.theme.ProviderThemeDefaults
@@ -25,7 +25,7 @@ import java.util.Date
 @Composable
 fun PluginsTab(
     modifier: Modifier = Modifier,
-    vm: PluginsViewModel = hiltViewModel(),
+    vm: PluginsViewModel = viewModel(),
 ) {
     val sc = ProviderThemeDefaults.statusColors
     val plugins by vm.plugins.collectAsStateWithLifecycle()
