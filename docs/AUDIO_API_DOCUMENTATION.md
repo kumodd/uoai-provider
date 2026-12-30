@@ -22,6 +22,7 @@ Universal Offline AI Provider exposes a unified audio transcription and speech-t
 5. [Endpoint Reference (Request & Response Formats)](#5-endpoint-reference-request--response-formats)
 6. [Example API Calls (`curl`, Kotlin SDK, OkHttp, Python)](#6-example-api-calls-curl-kotlin-sdk-okhttp-python)
 7. [Error Codes & Troubleshooting](#7-error-codes--troubleshooting)
+8. [Offline Text-to-Speech (TTS) Endpoints (`sherpa-onnx`)](#8-offline-text-to-speech-tts-endpoints-sherpa-onnx)
 
 ---
 
@@ -62,7 +63,7 @@ Authorization: Bearer uoai_<token>
 4. On `Activity.RESULT_OK`, persist `data.getStringExtra("token")` securely in Android Keystore (handled automatically by `:sdk`).
 
 ### 2.2 External Provider Upstream Credentials
-When registering an external inference provider via `POST /v1/audio/providers` (or in the Provider app under **Models -> Speech -> External Inference Providers**):
+When registering an external inference provider via `POST /v1/audio/providers` (or in the Provider app under **Models -> ASR -> Engines -> External Inference Providers**):
 - Upstream `api_key` values are encrypted with AES-256-GCM in Android Keystore (`SecretVault`) and **never returned in API responses** (`GET /v1/audio/providers` returns only `"has_api_key": true/false`).
 - Default auth headers by provider type:
   - `openai_compatible_audio` / `openai_compatible_chat_audio`: `Authorization: Bearer <api_key>`

@@ -16,6 +16,11 @@ import com.uoai.asr.engines.HinglishModelCatalog
 import com.uoai.asr.engines.HinglishModelManager
 import com.uoai.asr.engines.HinglishScriptConverter
 import com.uoai.asr.engines.SpeechEngineRegistry
+import com.uoai.asr.engines.TinyAsrEngine
+import com.uoai.asr.engines.TinyAsrModelCatalog
+import com.uoai.asr.engines.TinyAsrModelManager
+import com.uoai.asr.engines.TinyAsrStreamEvent
+import com.uoai.asr.runtime.TinyAsrWord
 import com.uoai.clients.ClientRegistry
 import com.uoai.inference.InferenceEngine
 import com.uoai.inference.InferenceSettings
@@ -78,6 +83,7 @@ private data class ParsedAudioUpload(
     val temperature: Float,
     val translate: Boolean,
     val timestamps: Boolean,
+    val stream: Boolean = false,
     val pcmSampleRate: Int,
     val pcmChannels: Int,
 )
@@ -86,6 +92,7 @@ private sealed interface ResolvedAudioTarget {
     data class LocalWhisper(val requestedModel: String?) : ResolvedAudioTarget
     data object LocalGemma4 : ResolvedAudioTarget
     data class LocalCactus(val kind: AsrEngineKind) : ResolvedAudioTarget
+    data class LocalTinyAsr(val packId: String?) : ResolvedAudioTarget
     data class External(val config: ExternalAudioProviderConfig, val model: String) : ResolvedAudioTarget
 }
 
@@ -115,6 +122,8 @@ internal fun Route.asrRoutes(
     auditLogger: AsrAuditLogger?,
     speechEngineRegistry: SpeechEngineRegistry? = null,
     hinglishModelManager: HinglishModelManager? = null,
+    tinyAsrEngine: TinyAsrEngine? = null,
+    tinyAsrModelManager: TinyAsrModelManager? = null,
     externalProviderRegistry: ExternalAudioProviderRegistry = ExternalAudioProviderRegistry(),
     externalProviderClient: ExternalAudioProviderClient = HttpExternalAudioProviderClient(),
 ) {
@@ -198,6 +207,34 @@ internal fun Route.asrRoutes(
                                 recommended = false,
                                 provider = "cactus",
                                 engineType = "local_hinglish_asr",
+                            ),
+                        )
+                    }
+                }
+
+                // 3b. Telegram TinyASR INT4 language packs (GPL-3.0+, Silero VAD + TinyLID + TinyPar)
+                val tSt = tinyAsrModelManager?.status?.value
+                if (tSt != null) {
+                    TinyAsrModelCatalog.ALL_PACKS.forEach { pack ->
+                        val installed = tSt.isInstalled(pack.id)
+                        val loaded = tSt.isLoaded(pack.id)
+                        add(
+                            AudioModelDto(
+                                id = "tinyasr-${pack.id}",
+                                profile = pack.id,
+                                name = "TinyASR · ${pack.displayName}",
+                                fileName = pack.uncompressedFileName,
+                                format = "tzf",
+                                quantization = "INT4",
+                                multilingual = pack.languages.size > 1,
+                                sizeBytes = tSt.installedPacks[pack.id]?.uncompressedSizeBytes ?: pack.exactGzSizeBytes,
+                                approxRamMb = pack.approxRamMb,
+                                installed = installed,
+                                selected = loaded,
+                                loaded = loaded,
+                                recommended = pack.recommended,
+                                provider = "tinyasr",
+                                engineType = "local_tinyasr",
                             ),
                         )
                     }
@@ -297,6 +334,25 @@ internal fun Route.asrRoutes(
                             models = HinglishModelCatalog.ALL_CACTUS_MODELS.map { it.kind.id },
                             supportsStreaming = true,
                             note = "Specialized lightweight 4-bit Hindi/Hinglish on-device models.",
+                        ),
+                    )
+                }
+                if (tinyAsrModelManager != null) {
+                    val tSt = tinyAsrModelManager.status.value
+                    val installedTiny = tSt.installedPacks.keys.map { "tinyasr-$it" }
+                    add(
+                        AudioProviderDto(
+                            id = "tinyasr",
+                            name = "Telegram TinyASR (INT4 · GPL-3.0+)",
+                            kind = "local_tinyasr",
+                            builtin = true,
+                            enabled = true,
+                            ready = tSt.hasAnyInstalled(),
+                            recommended = false,
+                            defaultModel = installedTiny.firstOrNull() ?: "tinyasr-${TinyAsrModelCatalog.DEFAULT_PACK.id}",
+                            models = listOf("tinyasr") + TinyAsrModelCatalog.ALL_PACKS.map { "tinyasr-${it.id}" },
+                            supportsStreaming = true,
+                            note = "CPU-only INT4 (~44 MB RAM): Pass 1 streaming greedy SSE + Pass 2 beam-4 JSON with Silero VAD, TinyLID & TinyPar.",
                         ),
                     )
                 }
@@ -417,8 +473,13 @@ internal fun Route.asrRoutes(
                     asrSettings = asrSettingsProvider(),
                     inferenceEngine = inferenceEngine,
                     hinglishModelManager = hinglishModelManager,
+                    tinyAsrModelManager = tinyAsrModelManager,
                     externalRegistry = externalProviderRegistry,
                 )
+
+                if (parsed.stream && !client.permissions.streaming) {
+                    throw permissionDenied("streaming")
+                }
 
                 val decoded = decodePermits.withPermit {
                     withContext(Dispatchers.IO) {
@@ -434,7 +495,155 @@ internal fun Route.asrRoutes(
                 }
                 tempStore.deleteQuietly(parsed.tempFile)
 
+                if (parsed.stream) {
+                    when (target) {
+                        is ResolvedAudioTarget.LocalTinyAsr -> {
+                            val engine = tinyAsrEngine ?: throw ApiException(
+                                HttpStatusCode.ServiceUnavailable,
+                                "model_unavailable",
+                                "tinyasr_unavailable",
+                                "TinyASR engine is not configured on this server",
+                            )
+                            streamTinyAsrResponse(
+                                engine = engine,
+                                requestId = id,
+                                clientId = client.id,
+                                decoded = decoded,
+                                packId = target.packId,
+                                language = parsed.language,
+                                script = parsed.script,
+                                config = config,
+                            )
+                        }
+                        is ResolvedAudioTarget.LocalWhisper -> {
+                            val req = AsrRequest(
+                                requestId = id,
+                                clientId = client.id,
+                                requestedModel = target.requestedModel,
+                                audio = decoded,
+                                language = parsed.language,
+                                translate = parsed.translate,
+                                prompt = parsed.prompt,
+                                temperature = parsed.temperature,
+                                timestamps = true,
+                                priority = client.permissions.priority,
+                                sourceBytes = parsed.bytes,
+                            )
+                            streamAsrResponse(asrEngine, req, config, parsed.script)
+                        }
+                        ResolvedAudioTarget.LocalGemma4 -> {
+                            Gemma4AudioTranscriber.requireAudioReady(inferenceEngine)
+                            streamGemma4Response(
+                                engine = inferenceEngine,
+                                requestId = id,
+                                clientId = client.id,
+                                decoded = decoded,
+                                parsed = parsed,
+                                priority = client.permissions.priority,
+                                settings = inferenceSettingsProvider(),
+                                config = config,
+                            )
+                        }
+                        is ResolvedAudioTarget.LocalCactus -> {
+                            val reg = speechEngineRegistry ?: throw ApiException(
+                                HttpStatusCode.ServiceUnavailable,
+                                "model_unavailable",
+                                "hinglish_engine_unavailable",
+                                "Hinglish ASR registry is not configured on this server",
+                            )
+                            val engine = reg.get(target.kind)
+                            if (!engine.isModelInstalled()) {
+                                throw AsrModelNotReadyException("${target.kind.displayName} is not installed")
+                            }
+                            streamSingleShotAsrResponse(
+                                requestId = id,
+                                providerId = "cactus",
+                                modelId = target.kind.id,
+                                initialLanguage = parsed.language ?: "hi",
+                                durationSec = decoded.durationSec,
+                                script = parsed.script,
+                                timeoutMs = config.asrRequestTimeoutMs,
+                            ) {
+                                engine.initialize()
+                                val res = engine.transcribeFloat(decoded.samples, parsed.language ?: "hi")
+                                res.text to (res.language ?: parsed.language ?: "hi")
+                            }
+                        }
+                        is ResolvedAudioTarget.External -> {
+                            val wavBytes = WavPcmDecoder.encodeWavPcm16(decoded.samples, decoded.sampleRate)
+                            streamSingleShotAsrResponse(
+                                requestId = id,
+                                providerId = target.config.id,
+                                modelId = target.model,
+                                initialLanguage = parsed.language ?: "auto",
+                                durationSec = decoded.durationSec,
+                                script = parsed.script,
+                                timeoutMs = target.config.timeoutMs.coerceAtMost(config.asrRequestTimeoutMs),
+                            ) {
+                                val res = externalProviderClient.transcribe(
+                                    config = target.config,
+                                    apiKey = externalProviderRegistry.getApiKey(target.config.id),
+                                    request = ExternalAudioRequest(
+                                        requestId = id,
+                                        wavBytes = wavBytes,
+                                        fileName = parsed.fileName ?: "audio.wav",
+                                        contentType = "audio/wav",
+                                        durationSec = decoded.durationSec,
+                                        model = target.model,
+                                        language = parsed.language,
+                                        prompt = parsed.prompt,
+                                        temperature = parsed.temperature,
+                                        translate = parsed.translate,
+                                    ),
+                                )
+                                res.text to res.language
+                            }
+                        }
+                    }
+                    return@post
+                }
+
                 when (target) {
+                    is ResolvedAudioTarget.LocalTinyAsr -> {
+                        val engine = tinyAsrEngine ?: throw ApiException(
+                            HttpStatusCode.ServiceUnavailable,
+                            "model_unavailable",
+                            "tinyasr_unavailable",
+                            "TinyASR engine is not configured on this server",
+                        )
+                        val (full, meta) = withTimeout(config.asrRequestTimeoutMs) {
+                            engine.transcribeFullContext(
+                                pcm = decoded.samples,
+                                sampleRate = decoded.sampleRate,
+                                language = parsed.language,
+                                packId = target.packId,
+                                requestId = id,
+                                clientId = client.id,
+                            )
+                        }
+                        val (packId, elapsedMs) = meta
+                        respondTranscription(
+                            id = id,
+                            rawText = full.text,
+                            modelId = "tinyasr-$packId",
+                            providerId = "tinyasr",
+                            language = full.language,
+                            durationSec = decoded.durationSec,
+                            elapsedMs = elapsedMs,
+                            segments = listOf(
+                                TranscriptionSegmentDto(
+                                    id = 0,
+                                    start = full.words.firstOrNull()?.startSec ?: 0.0,
+                                    end = full.words.lastOrNull()?.endSec ?: decoded.durationSec,
+                                    text = full.text,
+                                ),
+                            ),
+                            parsed = parsed,
+                            paragraphs = full.paragraphs,
+                            words = if (parsed.timestamps) full.words.toWordDtos() else null,
+                        )
+                    }
+
                     is ResolvedAudioTarget.LocalWhisper -> {
                         val req = AsrRequest(
                             requestId = id,
@@ -621,6 +830,7 @@ internal fun Route.asrRoutes(
                     asrSettings = asrSettingsProvider(),
                     inferenceEngine = inferenceEngine,
                     hinglishModelManager = hinglishModelManager,
+                    tinyAsrModelManager = tinyAsrModelManager,
                     externalRegistry = externalProviderRegistry,
                 )
 
@@ -639,6 +849,25 @@ internal fun Route.asrRoutes(
                 tempStore.deleteQuietly(parsed.tempFile)
 
                 when (target) {
+                    is ResolvedAudioTarget.LocalTinyAsr -> {
+                        val engine = tinyAsrEngine ?: throw ApiException(
+                            HttpStatusCode.ServiceUnavailable,
+                            "model_unavailable",
+                            "tinyasr_unavailable",
+                            "TinyASR engine is not configured on this server",
+                        )
+                        streamTinyAsrResponse(
+                            engine = engine,
+                            requestId = id,
+                            clientId = client.id,
+                            decoded = decoded,
+                            packId = target.packId,
+                            language = parsed.language,
+                            script = parsed.script,
+                            config = config,
+                        )
+                    }
+
                     is ResolvedAudioTarget.LocalWhisper -> {
                         val req = AsrRequest(
                             requestId = id,
@@ -747,6 +976,41 @@ internal fun Route.asrRoutes(
             val req = call.readOptionalJson<AudioModelLoadRequest>(config.maxRequestBytes) ?: AudioModelLoadRequest()
             val raw = req.model?.trim()?.lowercase()
 
+            // Support loading TinyASR packs via /v1/audio/models/load
+            val tinyPack = resolveExplicitTinyAsrPackOrNull(raw)
+            if (tinyPack != null || raw == "tinyasr" || raw == "tiny-asr") {
+                val tMgr = tinyAsrModelManager ?: throw ApiException(
+                    HttpStatusCode.ServiceUnavailable,
+                    "model_unavailable",
+                    "tinyasr_unavailable",
+                    "TinyASR model manager is not available",
+                )
+                val targetPack = tinyPack
+                    ?: tMgr.status.value.installedPacks.keys.firstNotNullOfOrNull { TinyAsrModelCatalog.resolvePackOrNull(it) }
+                    ?: TinyAsrModelCatalog.DEFAULT_PACK
+                if (!tMgr.isInstalled(targetPack.id)) {
+                    throw ApiException(
+                        HttpStatusCode.NotFound,
+                        "invalid_request_error",
+                        "model_not_found",
+                        "TinyASR pack '${targetPack.id}' (or Silero VAD/TinyLID/TinyPar) is not downloaded yet.",
+                    )
+                }
+                val loadMs = tMgr.ensureLoaded(targetPack.id)
+                auditLogger?.invoke(client.id, "asr.model.load", "tinyasr-${targetPack.id}", "OK", "load_time_ms=$loadMs")
+                val loadedNow = tMgr.status.value.isLoaded(targetPack.id)
+                call.respond(
+                    AudioModelLoadResponse(
+                        loaded = loadedNow,
+                        modelId = "tinyasr-${targetPack.id}",
+                        profile = targetPack.id,
+                        state = if (loadedNow) "READY" else "INSTALLED",
+                        loadTimeMs = loadMs,
+                    ),
+                )
+                return@post
+            }
+
             // Support loading Hinglish Cactus models via /v1/audio/models/load too
             val cactusKind = raw?.let { resolveExplicitCactusKindOrNull(it) }
             if (cactusKind != null) {
@@ -838,6 +1102,7 @@ internal fun Route.asrRoutes(
             }
             asrModelManager.unload()
             hinglishModelManager?.release()
+            tinyAsrModelManager?.unload()
             auditLogger?.invoke(client.id, "asr.model.unload", asrModelManager.status.value.activePreset.id, "OK", "force=${req.force}")
             call.respond(
                 AudioModelUnloadResponse(
@@ -872,6 +1137,7 @@ private fun resolveAudioTarget(
     asrSettings: AsrSettings,
     inferenceEngine: InferenceEngine,
     hinglishModelManager: HinglishModelManager?,
+    tinyAsrModelManager: TinyAsrModelManager?,
     externalRegistry: ExternalAudioProviderRegistry,
 ): ResolvedAudioTarget {
     val normProvider = providerParam?.trim()?.lowercase()?.takeIf { it.isNotEmpty() && it != "auto" && it != "default" }
@@ -881,6 +1147,11 @@ private fun resolveAudioTarget(
     // 1. Explicit provider always wins
     if (normProvider != null) {
         return when (normProvider) {
+            "tinyasr", "tiny-asr", "telegram-tinyasr" -> {
+                val packId = resolveExplicitTinyAsrPackOrNull(lowerModel)?.id
+                    ?: tinyAsrModelManager?.status?.value?.loadedPackId
+                ResolvedAudioTarget.LocalTinyAsr(packId)
+            }
             "gemma4", "gemma-4", "local-gemma4", "llm", "llm-direct" -> ResolvedAudioTarget.LocalGemma4
             "whisper", "local-whisper" -> ResolvedAudioTarget.LocalWhisper(normModel)
             "cactus", "hinglish", "local-hinglish", "akshar", "shruti" -> {
@@ -932,6 +1203,11 @@ private fun resolveAudioTarget(
 
         resolveExplicitCactusKindOrNull(lowerModel)?.let { return ResolvedAudioTarget.LocalCactus(it) }
 
+        if (lowerModel == "tinyasr" || lowerModel == "tiny-asr") {
+            return ResolvedAudioTarget.LocalTinyAsr(tinyAsrModelManager?.status?.value?.loadedPackId)
+        }
+        resolveExplicitTinyAsrPackOrNull(lowerModel)?.let { return ResolvedAudioTarget.LocalTinyAsr(it.id) }
+
         if (lowerModel == "whisper" || lowerModel == "whisper-1" || AsrModelCatalog.resolveOrNull(lowerModel) != null) {
             return ResolvedAudioTarget.LocalWhisper(normModel)
         }
@@ -957,6 +1233,11 @@ private fun resolveAudioTarget(
     }
     return ResolvedAudioTarget.LocalWhisper(normModel)
 }
+
+private fun resolveExplicitTinyAsrPackOrNull(raw: String?) = TinyAsrModelCatalog.resolvePackOrNull(raw)
+
+private fun List<TinyAsrWord>.toWordDtos(): List<TranscriptionWordDto> =
+    map { TranscriptionWordDto(word = it.text, start = it.startSec, end = it.endSec) }
 
 private fun resolveExplicitCactusKindOrNull(raw: String?): AsrEngineKind? = when (raw?.trim()?.lowercase()) {
     "akshar-v4", "akshar", "aksharstt", "aksharstt-v4" -> AsrEngineKind.AKSHAR_V4
@@ -999,6 +1280,8 @@ private suspend fun RoutingContext.respondTranscription(
     elapsedMs: Long,
     segments: List<TranscriptionSegmentDto>,
     parsed: ParsedAudioUpload,
+    paragraphs: List<String>? = null,
+    words: List<TranscriptionWordDto>? = null,
 ) {
     val formatted = formatScriptText(rawText, parsed.script)
     when (parsed.responseFormat) {
@@ -1016,6 +1299,8 @@ private suspend fun RoutingContext.respondTranscription(
                 provider = providerId,
                 romanHinglish = formatted.romanHinglish,
                 devanagariHinglish = formatted.devanagariHinglish,
+                paragraphs = paragraphs,
+                words = words,
             ),
         )
         else -> call.respond(
@@ -1027,8 +1312,145 @@ private suspend fun RoutingContext.respondTranscription(
                 provider = providerId,
                 romanHinglish = formatted.romanHinglish,
                 devanagariHinglish = formatted.devanagariHinglish,
+                paragraphs = paragraphs,
+                words = words,
             ),
         )
+    }
+}
+
+private suspend fun RoutingContext.streamTinyAsrResponse(
+    engine: TinyAsrEngine,
+    requestId: String,
+    clientId: String,
+    decoded: DecodedAudio,
+    packId: String?,
+    language: String?,
+    script: String?,
+    config: ApiConfig,
+) {
+    call.response.header(HttpHeaders.CacheControl, "no-cache")
+    call.respondTextWriter(ContentType.Text.EventStream) {
+        suspend fun send(data: String) {
+            write("data: $data\n\n")
+            flush()
+        }
+        try {
+            var segIndex = 0
+            withTimeout(config.asrRequestTimeoutMs) {
+                engine.streamPass1(
+                    pcm = decoded.samples,
+                    sampleRate = decoded.sampleRate,
+                    language = language,
+                    packId = packId,
+                    requestId = requestId,
+                    clientId = clientId,
+                ).collect { ev ->
+                    when (ev) {
+                        is TinyAsrStreamEvent.Started -> send(
+                            ApiJson.encodeToString(
+                                AudioStreamEventDto(
+                                    id = ev.requestId,
+                                    obj = "audio.transcription.start",
+                                    model = "tinyasr-${ev.packId}",
+                                    language = ev.language,
+                                    provider = "tinyasr",
+                                ),
+                            ),
+                        )
+                        is TinyAsrStreamEvent.Partial -> {
+                            val formatted = formatScriptText(ev.combinedText, script)
+                            send(
+                                ApiJson.encodeToString(
+                                    AudioStreamEventDto(
+                                        id = ev.requestId,
+                                        obj = "audio.transcription.partial",
+                                        index = segIndex,
+                                        text = formatted.displayText,
+                                        language = ev.language,
+                                        isFinal = false,
+                                        partial = true,
+                                        provider = "tinyasr",
+                                        romanHinglish = formatted.romanHinglish,
+                                        devanagariHinglish = formatted.devanagariHinglish,
+                                    ),
+                                ),
+                            )
+                        }
+                        is TinyAsrStreamEvent.Committed -> {
+                            val formatted = formatScriptText(ev.text, script)
+                            send(
+                                ApiJson.encodeToString(
+                                    AudioStreamEventDto(
+                                        id = ev.requestId,
+                                        obj = "audio.transcription.segment",
+                                        index = segIndex++,
+                                        start = ev.words.firstOrNull()?.startSec,
+                                        end = ev.words.lastOrNull()?.endSec,
+                                        text = formatted.displayText,
+                                        language = ev.language,
+                                        isFinal = true,
+                                        partial = false,
+                                        provider = "tinyasr",
+                                        romanHinglish = formatted.romanHinglish,
+                                        devanagariHinglish = formatted.devanagariHinglish,
+                                        words = ev.words.toWordDtos(),
+                                    ),
+                                ),
+                            )
+                        }
+                        is TinyAsrStreamEvent.Completed -> {
+                            val formatted = formatScriptText(ev.result.text, script)
+                            send(
+                                ApiJson.encodeToString(
+                                    AudioStreamEventDto(
+                                        id = ev.requestId,
+                                        obj = "audio.transcription.done",
+                                        model = "tinyasr-${ev.packId}",
+                                        language = ev.result.language,
+                                        duration = ev.durationSec,
+                                        text = formatted.displayText,
+                                        isFinal = true,
+                                        finishReason = "stop",
+                                        provider = "tinyasr",
+                                        romanHinglish = formatted.romanHinglish,
+                                        devanagariHinglish = formatted.devanagariHinglish,
+                                        paragraphs = ev.result.paragraphs,
+                                        words = ev.result.words.toWordDtos(),
+                                    ),
+                                ),
+                            )
+                        }
+                    }
+                }
+            }
+            send("[DONE]")
+        } catch (_: TimeoutCancellationException) {
+            engine.cancel(requestId)
+            send(ApiJson.encodeToString(ErrorResponse(ErrorBody("Transcription timed out", "timeout", "request_timeout", requestId))))
+        } catch (e: AsrModelNotReadyException) {
+            send(ApiJson.encodeToString(ErrorResponse(ErrorBody(e.message ?: "TinyASR pack not ready", "model_unavailable", "asr_model_not_ready", requestId))))
+        } catch (_: AsrRequestCancelledException) {
+            send(
+                ApiJson.encodeToString(
+                    AudioStreamEventDto(
+                        id = requestId,
+                        obj = "audio.transcription.done",
+                        finishReason = "cancelled",
+                        provider = "tinyasr",
+                    ),
+                ),
+            )
+            send("[DONE]")
+        } catch (e: IOException) {
+            engine.cancel(requestId)
+            throw e
+        } catch (e: CancellationException) {
+            engine.cancel(requestId)
+            throw e
+        } catch (e: Exception) {
+            send(ApiJson.encodeToString(ErrorResponse(ErrorBody(e.message ?: "TinyASR transcription failed", "server_error", "transcription_failed", requestId))))
+        }
     }
 }
 
@@ -1352,6 +1774,7 @@ private suspend fun ApplicationCall.parseAudioUpload(
         var temperature = 0.0f
         var translate = false
         var timestamps = true
+        var stream = false
         var pcmRate = DecodedAudio.TARGET_SAMPLE_RATE
         var pcmChannels = 1
 
@@ -1381,6 +1804,7 @@ private suspend fun ApplicationCall.parseAudioUpload(
                                 "temperature" -> temperature = part.value.toFloatOrNull()
                                     ?: throw ApiException(HttpStatusCode.BadRequest, "invalid_request_error", "invalid_parameter", "Invalid temperature '${part.value}'")
                                 "translate" -> translate = part.value.equals("true", ignoreCase = true) || part.value == "1"
+                                "stream" -> stream = part.value.equals("true", ignoreCase = true) || part.value == "1"
                                 "timestamps" -> timestamps = !part.value.equals("false", ignoreCase = true)
                                 "timestamp_granularities[]" -> if (part.value.isNotBlank()) timestamps = true
                                 "sample_rate" -> pcmRate = part.value.toIntOrNull() ?: DecodedAudio.TARGET_SAMPLE_RATE
@@ -1420,6 +1844,7 @@ private suspend fun ApplicationCall.parseAudioUpload(
             temperature = temperature,
             translate = translate,
             timestamps = timestamps,
+            stream = stream,
             pcmSampleRate = pcmRate,
             pcmChannels = pcmChannels,
         )
@@ -1463,6 +1888,7 @@ private suspend fun ApplicationCall.parseAudioUpload(
         temperature = tempParam,
         translate = qp["translate"].equals("true", ignoreCase = true) || qp["translate"] == "1",
         timestamps = !qp["timestamps"].equals("false", ignoreCase = true),
+        stream = qp["stream"].equals("true", ignoreCase = true) || qp["stream"] == "1",
         pcmSampleRate = pcmRate,
         pcmChannels = pcmChannels,
     )

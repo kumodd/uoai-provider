@@ -228,15 +228,17 @@ class SpeechEngineRegistry(
     val aksharV4: AksharEngine,
     val aksharLiteV4: AksharEngine,
     val shrutiHi: ShrutiEngine,
+    val tinyAsr: TinyAsrSpeechEngineProvider? = null,
 ) {
     fun get(kind: AsrEngineKind): SpeechEngineProvider = when (kind) {
         AsrEngineKind.WHISPER -> whisper
         AsrEngineKind.AKSHAR_V4 -> aksharV4
         AsrEngineKind.AKSHAR_LITE_V4 -> aksharLiteV4
         AsrEngineKind.SHRUTI_HI -> shrutiHi
+        AsrEngineKind.TINY_ASR -> requireNotNull(tinyAsr) { "TinyASR engine is not configured" }
     }
 
-    fun allEngines(): List<SpeechEngineProvider> = listOf(whisper, aksharV4, aksharLiteV4, shrutiHi)
+    fun allEngines(): List<SpeechEngineProvider> = listOfNotNull(whisper, aksharV4, aksharLiteV4, shrutiHi, tinyAsr)
 
     fun installedEngines(): List<SpeechEngineProvider> = allEngines().filter { it.isModelInstalled() }
 }

@@ -1,5 +1,6 @@
 /Users/kumodyadav/Desktop/UOAIP/asr/.cxx/Release/2f1v4m2w/arm64-v8a/CMakeFiles/whisper_jni.dir
 /Users/kumodyadav/Desktop/UOAIP/asr/.cxx/Release/2f1v4m2w/arm64-v8a/CMakeFiles/cactus_jni.dir
+/Users/kumodyadav/Desktop/UOAIP/asr/.cxx/Release/2f1v4m2w/arm64-v8a/CMakeFiles/uoai_tinyasr.dir
 /Users/kumodyadav/Desktop/UOAIP/asr/.cxx/Release/2f1v4m2w/arm64-v8a/CMakeFiles/edit_cache.dir
 /Users/kumodyadav/Desktop/UOAIP/asr/.cxx/Release/2f1v4m2w/arm64-v8a/CMakeFiles/rebuild_cache.dir
 /Users/kumodyadav/Desktop/UOAIP/asr/.cxx/Release/2f1v4m2w/arm64-v8a/CMakeFiles/list_install_components.dir

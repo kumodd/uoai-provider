@@ -15,6 +15,15 @@
     native <methods>;
 }
 
+# Keep Sherpa-ONNX TTS JNI callback signatures (R8 fullMode otherwise strips/renames Function1.invoke([F)Ljava/lang/Integer;)
+-keep interface kotlin.jvm.functions.Function1 {
+    public java.lang.Object invoke(java.lang.Object);
+}
+-keepclassmembers class com.uoai.tts.** implements kotlin.jvm.functions.Function1 {
+    public java.lang.Integer invoke(float[]);
+    public java.lang.Object invoke(java.lang.Object);
+}
+
 # Preserve Kotlinx Serialization models & generated serializers
 -keep @kotlinx.serialization.Serializable class com.uoai.tts.** { *; }
 -keepclassmembers class com.uoai.tts.** {

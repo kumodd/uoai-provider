@@ -26,6 +26,8 @@ import com.uoai.asr.engines.AsrEngineKind
 import com.uoai.asr.engines.AsrOutputScript
 import com.uoai.asr.engines.HinglishModelCatalog
 import com.uoai.asr.engines.HinglishModelSpec
+import com.uoai.asr.engines.TinyAsrLanguagePack
+import com.uoai.asr.engines.TinyAsrModelCatalog
 import com.uoai.core.resources.ComputeCoexistencePolicy
 import com.uoai.provider.ui.components.SectionCard
 import com.uoai.provider.ui.components.StatusPill
@@ -51,6 +53,11 @@ fun SpeechSettingsScreen(
     onLoadHinglishModel: (AsrEngineKind) -> Unit = {},
     onUnloadHinglishModel: () -> Unit = {},
     onDeleteHinglishModel: (AsrEngineKind) -> Unit = {},
+    onDownloadTinyAsrPack: (String) -> Unit = {},
+    onCancelTinyAsrDownload: () -> Unit = {},
+    onLoadTinyAsrPack: (String) -> Unit = {},
+    onUnloadTinyAsr: () -> Unit = {},
+    onDeleteTinyAsrPack: (String) -> Unit = {},
     onUpsertExternalProvider: (id: String, name: String, type: ExternalProviderType, baseUrl: String, defaultModel: String, apiKey: String?) -> Unit = { _, _, _, _, _, _ -> },
     onToggleExternalProvider: (id: String, enabled: Boolean) -> Unit = { _, _ -> },
     onDeleteExternalProvider: (id: String) -> Unit = {},
@@ -74,6 +81,8 @@ fun SpeechSettingsScreen(
 
     var deleteTarget by remember { mutableStateOf<AsrProfile?>(null) }
     var deleteHinglishTarget by remember { mutableStateOf<AsrEngineKind?>(null) }
+    var deleteTinyAsrTarget by remember { mutableStateOf<TinyAsrLanguagePack?>(null) }
+    var tinyAsrShowAllPacks by remember { mutableStateOf(false) }
     var showLanguageDialog by remember { mutableStateOf(false) }
     var showAddExternalDialog by remember { mutableStateOf(false) }
     var externalExpanded by remember { mutableStateOf(false) }
@@ -272,6 +281,79 @@ fun SpeechSettingsScreen(
                         onUnload = onUnloadHinglishModel,
                         onRequestDelete = { deleteHinglishTarget = spec.kind },
                     )
+                }
+            }
+        }
+
+        // 2b. Telegram TinyASR (INT4 · GPL-3.0+) Language Packs
+        val tSt = state.tinyAsr
+        SectionCard(
+            title = "TinyASR Packs (INT4)",
+            icon = Icons.Rounded.Speed,
+            subtitle = "GPL-3.0+ · ~44 MB RAM · Silero VAD + TinyLID + TinyPar",
+            trailing = {
+                if (cfg.selectedEngine == AsrEngineKind.TINY_ASR) {
+                    StatusPill("ACTIVE", sc.ready)
+                } else {
+                    TextButton(onClick = { onSelectEngine(AsrEngineKind.TINY_ASR) }) { Text("Use TinyASR") }
+                }
+            },
+        ) {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text(
+                    text = if (tSt.auxiliaryReady) {
+                        "Shared helpers installed: Silero VAD + TinyLID + TinyPar."
+                    } else {
+                        "First pack download automatically adds Silero VAD (~2 MB), TinyLID (~4 MB), and TinyPar (~0.7 MB)."
+                    },
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+
+                tSt.errorMessage?.let { err ->
+                    Surface(color = sc.errorContainer, shape = MaterialTheme.shapes.small) {
+                        Text(
+                            err,
+                            color = sc.error,
+                            style = MaterialTheme.typography.bodySmall,
+                            modifier = Modifier.fillMaxWidth().padding(10.dp),
+                        )
+                    }
+                }
+
+                val packsToShow = if (tinyAsrShowAllPacks) {
+                    TinyAsrModelCatalog.ALL_PACKS
+                } else {
+                    TinyAsrModelCatalog.ALL_PACKS.filter { it.recommended || tSt.installedPacks.containsKey(it.id) || tSt.downloadingPackId == it.id || tSt.loadedPackId == it.id }
+                }
+                packsToShow.forEach { pack ->
+                    TinyAsrPackRow(
+                        pack = pack,
+                        installed = tSt.isInstalled(pack.id),
+                        loaded = tSt.isLoaded(pack.id),
+                        loading = tSt.loadingPackId == pack.id,
+                        downloading = tSt.downloadingPackId == pack.id,
+                        verifying = tSt.verifyingPackId == pack.id,
+                        statusLabel = if (tSt.downloadingPackId == pack.id || tSt.verifyingPackId == pack.id) tSt.downloadStatusLabel else null,
+                        anyDownloading = tSt.downloadingPackId != null || tSt.verifyingPackId != null,
+                        downloadProgress = if (tSt.downloadingPackId == pack.id) tSt.downloadProgress else null,
+                        onSelect = { onSelectEngine(AsrEngineKind.TINY_ASR) },
+                        onDownload = { onDownloadTinyAsrPack(pack.id) },
+                        onCancelDownload = onCancelTinyAsrDownload,
+                        onLoad = {
+                            onSelectEngine(AsrEngineKind.TINY_ASR)
+                            onLoadTinyAsrPack(pack.id)
+                        },
+                        onUnload = onUnloadTinyAsr,
+                        onRequestDelete = { deleteTinyAsrTarget = pack },
+                    )
+                }
+
+                TextButton(
+                    onClick = { tinyAsrShowAllPacks = !tinyAsrShowAllPacks },
+                    modifier = Modifier.align(Alignment.End),
+                ) {
+                    Text(if (tinyAsrShowAllPacks) "Show fewer packs" else "Show all ${TinyAsrModelCatalog.ALL_PACKS.size} packs")
                 }
             }
         }
@@ -600,6 +682,23 @@ fun SpeechSettingsScreen(
         )
     }
 
+    deleteTinyAsrTarget?.let { pack ->
+        AlertDialog(
+            onDismissRequest = { deleteTinyAsrTarget = null },
+            title = { Text("Delete TinyASR (${pack.id})?") },
+            text = { Text("Removes ${pack.uncompressedFileName} from local storage. Shared VAD/LID/TinyPar helpers are kept for other packs.") },
+            confirmButton = {
+                Button(
+                    onClick = { deleteTinyAsrTarget = null; onDeleteTinyAsrPack(pack.id) },
+                    colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.error),
+                ) { Text("Delete") }
+            },
+            dismissButton = {
+                TextButton(onClick = { deleteTinyAsrTarget = null }) { Text("Cancel") }
+            },
+        )
+    }
+
     if (showLanguageDialog) {
         AsrLanguagePickerDialog(
             selectedCode = cfg.defaultLanguage,
@@ -609,6 +708,97 @@ fun SpeechSettingsScreen(
             },
             onDismiss = { showLanguageDialog = false },
         )
+    }
+}
+
+@Composable
+private fun TinyAsrPackRow(
+    pack: TinyAsrLanguagePack,
+    installed: Boolean,
+    loaded: Boolean,
+    loading: Boolean,
+    downloading: Boolean,
+    verifying: Boolean,
+    statusLabel: String?,
+    anyDownloading: Boolean,
+    downloadProgress: Float?,
+    onSelect: () -> Unit,
+    onDownload: () -> Unit,
+    onCancelDownload: () -> Unit,
+    onLoad: () -> Unit,
+    onUnload: () -> Unit,
+    onRequestDelete: () -> Unit,
+) {
+    val sc = ProviderThemeDefaults.statusColors
+    val borderColor = if (loaded) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outlineVariant
+    val bgColor = if (loaded) MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.28f) else MaterialTheme.colorScheme.surface
+
+    Surface(
+        color = bgColor,
+        shape = MaterialTheme.shapes.small,
+        border = BorderStroke(if (loaded) 1.5.dp else 1.dp, borderColor),
+        modifier = Modifier
+            .fillMaxWidth()
+            .clickable(enabled = !loading) { onSelect() },
+    ) {
+        Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                    Text(pack.displayName, style = MaterialTheme.typography.titleSmall)
+                    Text(
+                        "${pack.languages.joinToString(", ").uppercase(Locale.ROOT)} · ${formatFileSize(pack.exactGzSizeBytes)} dl · ~${pack.approxRamMb} MB RAM",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+                Spacer(Modifier.width(6.dp))
+                when {
+                    downloading -> TextButton(onClick = onCancelDownload) { Text("Cancel") }
+                    verifying -> StatusPill("UNPACKING", sc.warning)
+                    loading -> StatusPill("LOADING", sc.warning)
+                    loaded -> Row(verticalAlignment = Alignment.CenterVertically) {
+                        StatusPill("LOADED", sc.ready)
+                        IconButton(onClick = onUnload, modifier = Modifier.size(32.dp)) {
+                            Icon(Icons.Rounded.Eject, contentDescription = "Unload TinyASR ${pack.id}", modifier = Modifier.size(18.dp))
+                        }
+                    }
+                    installed -> Row(verticalAlignment = Alignment.CenterVertically) {
+                        FilledTonalButton(
+                            onClick = onLoad,
+                            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
+                            modifier = Modifier.height(30.dp),
+                        ) { Text("Load", style = MaterialTheme.typography.labelMedium) }
+                        IconButton(onClick = onRequestDelete, modifier = Modifier.size(32.dp)) {
+                            Icon(
+                                Icons.Rounded.DeleteOutline,
+                                contentDescription = "Delete TinyASR ${pack.id}",
+                                modifier = Modifier.size(18.dp),
+                            )
+                        }
+                    }
+                    else -> OutlinedButton(
+                        onClick = onDownload,
+                        enabled = !anyDownloading && !loading,
+                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
+                        modifier = Modifier.height(30.dp),
+                    ) { Text("Get", style = MaterialTheme.typography.labelMedium) }
+                }
+            }
+            if (downloading || verifying) {
+                statusLabel?.let {
+                    Text(it, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+                if (downloadProgress != null && !verifying) {
+                    LinearProgressIndicator(progress = { downloadProgress }, modifier = Modifier.fillMaxWidth())
+                } else {
+                    LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
+                }
+            }
+        }
     }
 }
 

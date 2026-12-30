@@ -114,6 +114,43 @@ build /Users/kumodyadav/Desktop/UOAIP/asr/build/intermediates/cxx/Release/2f1v4m
   TARGET_FILE = /Users/kumodyadav/Desktop/UOAIP/asr/build/intermediates/cxx/Release/2f1v4m2w/obj/arm64-v8a/libcactus_jni.so
   TARGET_PDB = cactus_jni.so.dbg
 
+# =============================================================================
+# Object build statements for SHARED_LIBRARY target uoai_tinyasr
+
+
+#############################################
+# Order-only phony target for uoai_tinyasr
+
+build cmake_object_order_depends_target_uoai_tinyasr: phony || CMakeFiles/uoai_tinyasr.dir
+
+build CMakeFiles/uoai_tinyasr.dir/tinyasr_jni.cpp.o: CXX_COMPILER__uoai_tinyasr_Release /Users/kumodyadav/Desktop/UOAIP/asr/src/main/cpp/tinyasr_jni.cpp || cmake_object_order_depends_target_uoai_tinyasr
+  DEFINES = -Duoai_tinyasr_EXPORTS
+  DEP_FILE = CMakeFiles/uoai_tinyasr.dir/tinyasr_jni.cpp.o.d
+  FLAGS = -g -DANDROID -fdata-sections -ffunction-sections -funwind-tables -fstack-protector-strong -no-canonical-prefixes -D_FORTIFY_SOURCE=2 -Wformat -Werror=format-security   -O3 -DNDEBUG  -O3 -DNDEBUG -ffunction-sections -fdata-sections -fvisibility=hidden -fPIC -O3 -ffunction-sections -fdata-sections -fvisibility=hidden -std=gnu++17
+  INCLUDES = -I/Users/kumodyadav/Desktop/UOAIP/asr/src/main/cpp/tinyasr
+  OBJECT_DIR = CMakeFiles/uoai_tinyasr.dir
+  OBJECT_FILE_DIR = CMakeFiles/uoai_tinyasr.dir
+
+
+# =============================================================================
+# Link build statements for SHARED_LIBRARY target uoai_tinyasr
+
+
+#############################################
+# Link the shared library /Users/kumodyadav/Desktop/UOAIP/asr/build/intermediates/cxx/Release/2f1v4m2w/obj/arm64-v8a/libuoai_tinyasr.so
+
+build /Users/kumodyadav/Desktop/UOAIP/asr/build/intermediates/cxx/Release/2f1v4m2w/obj/arm64-v8a/libuoai_tinyasr.so: CXX_SHARED_LIBRARY_LINKER__uoai_tinyasr_Release CMakeFiles/uoai_tinyasr.dir/tinyasr_jni.cpp.o | /Users/kumodyadav/Desktop/UOAIP/asr/src/main/cpp/tinyasr/arm64-v8a/libtinyasr.a /Users/kumodyadav/Library/Android/sdk/ndk/28.2.13676358/toolchains/llvm/prebuilt/darwin-x86_64/sysroot/usr/lib/aarch64-linux-android/26/liblog.so /Users/kumodyadav/Library/Android/sdk/ndk/28.2.13676358/toolchains/llvm/prebuilt/darwin-x86_64/sysroot/usr/lib/aarch64-linux-android/26/libm.so /Users/kumodyadav/Library/Android/sdk/ndk/28.2.13676358/toolchains/llvm/prebuilt/darwin-x86_64/sysroot/usr/lib/aarch64-linux-android/26/libdl.so
+  LANGUAGE_COMPILE_FLAGS = -g -DANDROID -fdata-sections -ffunction-sections -funwind-tables -fstack-protector-strong -no-canonical-prefixes -D_FORTIFY_SOURCE=2 -Wformat -Werror=format-security   -O3 -DNDEBUG  -O3 -DNDEBUG -ffunction-sections -fdata-sections -fvisibility=hidden
+  LINK_FLAGS = -Wl,--build-id=sha1 -Wl,--no-rosegment -Wl,--no-undefined-version -Wl,--fatal-warnings -Wl,--no-undefined -Qunused-arguments  -Wl,-z,max-page-size=16384 -Wl,--gc-sections -Wl,--exclude-libs,ALL -Wl,--gc-sections   -Wl,-z,max-page-size=16384 -Wl,--gc-sections -Wl,--exclude-libs,ALL
+  LINK_LIBRARIES = /Users/kumodyadav/Desktop/UOAIP/asr/src/main/cpp/tinyasr/arm64-v8a/libtinyasr.a  /Users/kumodyadav/Library/Android/sdk/ndk/28.2.13676358/toolchains/llvm/prebuilt/darwin-x86_64/sysroot/usr/lib/aarch64-linux-android/26/liblog.so  /Users/kumodyadav/Library/Android/sdk/ndk/28.2.13676358/toolchains/llvm/prebuilt/darwin-x86_64/sysroot/usr/lib/aarch64-linux-android/26/libm.so  /Users/kumodyadav/Library/Android/sdk/ndk/28.2.13676358/toolchains/llvm/prebuilt/darwin-x86_64/sysroot/usr/lib/aarch64-linux-android/26/libdl.so  -latomic -lm
+  OBJECT_DIR = CMakeFiles/uoai_tinyasr.dir
+  POST_BUILD = :
+  PRE_LINK = :
+  SONAME = libuoai_tinyasr.so
+  SONAME_FLAG = -Wl,-soname,
+  TARGET_FILE = /Users/kumodyadav/Desktop/UOAIP/asr/build/intermediates/cxx/Release/2f1v4m2w/obj/arm64-v8a/libuoai_tinyasr.so
+  TARGET_PDB = uoai_tinyasr.so.dbg
+
 
 #############################################
 # Utility command for edit_cache
@@ -921,11 +958,15 @@ build libggml.a: phony whisper.cpp/ggml/src/libggml.a
 
 build libparakeet.a: phony whisper.cpp/src/libparakeet.a
 
+build libuoai_tinyasr.so: phony /Users/kumodyadav/Desktop/UOAIP/asr/build/intermediates/cxx/Release/2f1v4m2w/obj/arm64-v8a/libuoai_tinyasr.so
+
 build libwhisper.a: phony whisper.cpp/src/libwhisper.a
 
 build libwhisper_jni.so: phony /Users/kumodyadav/Desktop/UOAIP/asr/build/intermediates/cxx/Release/2f1v4m2w/obj/arm64-v8a/libwhisper_jni.so
 
 build parakeet: phony whisper.cpp/src/libparakeet.a
+
+build uoai_tinyasr: phony /Users/kumodyadav/Desktop/UOAIP/asr/build/intermediates/cxx/Release/2f1v4m2w/obj/arm64-v8a/libuoai_tinyasr.so
 
 build whisper: phony whisper.cpp/src/libwhisper.a
 
@@ -939,7 +980,7 @@ build whisper_jni: phony /Users/kumodyadav/Desktop/UOAIP/asr/build/intermediates
 #############################################
 # Folder: /Users/kumodyadav/Desktop/UOAIP/asr/.cxx/Release/2f1v4m2w/arm64-v8a
 
-build all: phony /Users/kumodyadav/Desktop/UOAIP/asr/build/intermediates/cxx/Release/2f1v4m2w/obj/arm64-v8a/libwhisper_jni.so /Users/kumodyadav/Desktop/UOAIP/asr/build/intermediates/cxx/Release/2f1v4m2w/obj/arm64-v8a/libcactus_jni.so whisper.cpp/all
+build all: phony /Users/kumodyadav/Desktop/UOAIP/asr/build/intermediates/cxx/Release/2f1v4m2w/obj/arm64-v8a/libwhisper_jni.so /Users/kumodyadav/Desktop/UOAIP/asr/build/intermediates/cxx/Release/2f1v4m2w/obj/arm64-v8a/libcactus_jni.so /Users/kumodyadav/Desktop/UOAIP/asr/build/intermediates/cxx/Release/2f1v4m2w/obj/arm64-v8a/libuoai_tinyasr.so whisper.cpp/all
 
 # =============================================================================
 

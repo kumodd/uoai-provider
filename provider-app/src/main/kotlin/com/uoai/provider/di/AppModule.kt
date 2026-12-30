@@ -18,9 +18,14 @@ import com.uoai.asr.engines.ExistingWhisperEngine
 import com.uoai.asr.engines.HinglishModelManager
 import com.uoai.asr.engines.ShrutiEngine
 import com.uoai.asr.engines.SpeechEngineRegistry
+import com.uoai.asr.engines.TinyAsrEngine
+import com.uoai.asr.engines.TinyAsrModelManager
+import com.uoai.asr.engines.TinyAsrSpeechEngineProvider
 import com.uoai.asr.runtime.AsrRuntime
 import com.uoai.asr.runtime.CactusRuntimeAdapter
 import com.uoai.asr.runtime.CactusSpeechBackend
+import com.uoai.asr.runtime.JniTinyAsrBackend
+import com.uoai.asr.runtime.TinyAsrBackend
 import com.uoai.asr.runtime.WhisperCppRuntimeAdapter
 import com.uoai.clients.ClientRegistry
 import com.uoai.clients.ClientRepository
@@ -187,16 +192,46 @@ object AppModule {
         resourceCoordinator = coordinator,
     )
 
+    @Provides @Singleton fun tinyAsrBackend(): TinyAsrBackend = JniTinyAsrBackend()
+
+    @Provides @Singleton fun tinyAsrModelManager(
+        @ApplicationContext c: Context,
+        backend: TinyAsrBackend,
+        @AppScope scope: CoroutineScope,
+        coordinator: ComputeResourceCoordinator,
+    ): TinyAsrModelManager = TinyAsrModelManager(
+        modelsDir = File(c.filesDir, "models/tinyasr"),
+        backend = backend,
+        scope = scope,
+        resourceCoordinator = coordinator,
+    )
+
+    @Provides @Singleton fun tinyAsrEngine(
+        modelManager: TinyAsrModelManager,
+        backend: TinyAsrBackend,
+        @AppScope scope: CoroutineScope,
+        coordinator: ComputeResourceCoordinator,
+        monitor: DeviceResourceMonitor,
+    ): TinyAsrEngine = TinyAsrEngine(
+        modelManager = modelManager,
+        backend = backend,
+        scope = scope,
+        resourceCoordinator = coordinator,
+        deviceMonitor = monitor,
+    )
+
     @Provides @Singleton fun speechEngineRegistry(
         asrModelManager: AsrModelManager,
         asrEngine: AsrEngine,
         hinglishModelManager: HinglishModelManager,
         cactusBackend: CactusSpeechBackend,
+        tinyAsrEngine: TinyAsrEngine,
     ): SpeechEngineRegistry = SpeechEngineRegistry(
         whisper = ExistingWhisperEngine(asrModelManager, asrEngine),
         aksharV4 = AksharEngine(AsrEngineKind.AKSHAR_V4, hinglishModelManager, cactusBackend),
         aksharLiteV4 = AksharEngine(AsrEngineKind.AKSHAR_LITE_V4, hinglishModelManager, cactusBackend),
         shrutiHi = ShrutiEngine(hinglishModelManager, cactusBackend),
+        tinyAsr = TinyAsrSpeechEngineProvider(tinyAsrEngine),
     )
 
     @Provides @Singleton fun asrComparisonRunner(registry: SpeechEngineRegistry): AsrComparisonRunner =

@@ -21,7 +21,8 @@
 					"targetIndexes" : 
 					[
 						0,
-						6
+						5,
+						7
 					]
 				},
 				{
@@ -32,7 +33,7 @@
 						5
 					],
 					"hasInstallRule" : true,
-					"jsonFile" : "directory-whisper.cpp-Release-7d2eadf5cb65cbad2203.json",
+					"jsonFile" : "directory-whisper.cpp-Release-eb495c6d341a10b5b73f.json",
 					"minimumCMakeVersion" : 
 					{
 						"string" : "3.5"
@@ -103,7 +104,7 @@
 					"targetIndexes" : 
 					[
 						4,
-						5
+						6
 					]
 				}
 			],
@@ -123,7 +124,8 @@
 					"targetIndexes" : 
 					[
 						0,
-						6
+						5,
+						7
 					]
 				},
 				{
@@ -141,7 +143,7 @@
 					"targetIndexes" : 
 					[
 						4,
-						5
+						6
 					]
 				},
 				{
@@ -197,6 +199,13 @@
 					"jsonFile" : "target-parakeet-Release-4922d4d10f20c979de27.json",
 					"name" : "parakeet",
 					"projectIndex" : 1
+				},
+				{
+					"directoryIndex" : 0,
+					"id" : "uoai_tinyasr::@6890427a1f51a3e7e1df",
+					"jsonFile" : "target-uoai_tinyasr-Release-d67fb4adabd609add37f.json",
+					"name" : "uoai_tinyasr",
+					"projectIndex" : 0
 				},
 				{
 					"directoryIndex" : 5,

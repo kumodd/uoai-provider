@@ -16,6 +16,8 @@ import com.uoai.asr.audio.DefaultAudioDecoder
 import com.uoai.asr.audio.UnsupportedAudioFormatException
 import com.uoai.asr.engines.HinglishModelManager
 import com.uoai.asr.engines.SpeechEngineRegistry
+import com.uoai.asr.engines.TinyAsrEngine
+import com.uoai.asr.engines.TinyAsrModelManager
 import com.uoai.clients.AuthenticatedClient
 import com.uoai.clients.ClientRegistry
 import com.uoai.inference.ChatMessage
@@ -88,6 +90,8 @@ fun Application.providerApi(
     asrAuditLogger: AsrAuditLogger? = null,
     speechEngineRegistry: SpeechEngineRegistry? = null,
     hinglishModelManager: HinglishModelManager? = null,
+    tinyAsrEngine: TinyAsrEngine? = null,
+    tinyAsrModelManager: TinyAsrModelManager? = null,
     externalProviderRegistry: ExternalAudioProviderRegistry = ExternalAudioProviderRegistry(),
     externalProviderClient: ExternalAudioProviderClient = HttpExternalAudioProviderClient(),
     ttsEngine: TtsEngine? = null,
@@ -218,6 +222,7 @@ fun Application.providerApi(
                         add("gemma4")
                         add("whisper")
                         if (hinglishModelManager != null) add("cactus")
+                        if (tinyAsrEngine != null && tinyAsrModelManager != null) add("tinyasr")
                         externalProviderRegistry.list().filter { it.enabled }.forEach { add(it.id) }
                     }
                     AsrCapabilitiesDto(
@@ -336,7 +341,7 @@ fun Application.providerApi(
                     ?: throw ApiException(HttpStatusCode.BadRequest, "invalid_request_error", "missing_request_id", "request_id is required")
                 val cancelled = owners[rid] == clientId && when {
                     rid.startsWith("tts-") && ttsEngine != null -> ttsEngine.cancel(rid)
-                    rid.startsWith("asr-") && asrEngine != null -> asrEngine.cancel(rid) || engine.cancel(rid)
+                    rid.startsWith("asr-") && asrEngine != null -> asrEngine.cancel(rid) || tinyAsrEngine?.cancel(rid) == true || engine.cancel(rid)
                     else -> engine.cancel(rid)
                 }
                 call.respond(CancelResponse(rid, cancelled))
@@ -356,6 +361,8 @@ fun Application.providerApi(
                     auditLogger = asrAuditLogger,
                     speechEngineRegistry = speechEngineRegistry,
                     hinglishModelManager = hinglishModelManager,
+                    tinyAsrEngine = tinyAsrEngine,
+                    tinyAsrModelManager = tinyAsrModelManager,
                     externalProviderRegistry = externalProviderRegistry,
                     externalProviderClient = externalProviderClient,
                 )

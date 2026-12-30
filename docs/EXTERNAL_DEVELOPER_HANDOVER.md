@@ -1,6 +1,6 @@
 # Universal Offline AI Provider (`com.uoai.provider`) — External Developer Integration Guide
 
-Integrate local, **100% offline on-device Gemma 3 / Gemma 4 LLM inference** into any independent Android app—without bundling model weights or an inference runtime. Your app sends prompts over a localhost loopback API (`127.0.0.1:8765`) after a one-time, OS-verified user approval.
+Integrate local, **100% offline on-device Gemma 4 / Qwen LLM, ASR, and TTS inference** into any independent Android app—without bundling model weights or an inference runtime. Your app sends requests over a localhost loopback API (`127.0.0.1:8765`) after a one-time, OS-verified user approval.
 
 ---
 
@@ -17,12 +17,12 @@ Include these deliverables when sharing this guide with an external team:
 | **Registration Intent Action** | `com.uoai.provider.action.REGISTER` |
 | **Loopback Base URL** | `http://127.0.0.1:8765/v1` (loopback only; never `0.0.0.0`) |
 | **Authentication Header** | `Authorization: Bearer uoai_<token>` (all `/v1/*` except `/v1/health`) |
-| **Recommended `model` Value** | `"auto"` (routes automatically to whichever Gemma 3 or Gemma 4 model is loaded) |
-| **Max Request Size** | `2,097,152` bytes (2 MiB; HTTP `413` if exceeded) |
+| **Recommended `model` Value** | `"auto"` (routes automatically to whichever LiteRT-LM Gemma 4 or Qwen model is loaded) |
+| **Max Request Size** | `2,097,152` bytes (2 MiB for LLM; 25 MiB for ASR audio uploads; HTTP `413` if exceeded) |
 | **Context & Output Token Cap** | Up to `32,768` tokens (`effective = min(request.max_tokens, client_cap, 32768)`) |
 | **Generation Timeout** | `300,000 ms` (300 s; HTTP `504` or mid-stream `error` event) |
 | **Concurrency & Queue** | `1` active generation shared across apps; queue `16` global / `4` per client |
-| **Supported Capabilities** | `chat`, `streaming` (SSE), `cancellation`, `tool-calling` (`embeddings = false`) |
+| **Supported Capabilities** | `chat`, `streaming` (SSE), `cancellation`, `tool-calling`, plus `/v1/audio/*` ASR & TTS (`embeddings = false`) |
 
 ---
 
@@ -40,12 +40,12 @@ Your Client App                                    Universal Offline AI Provider
    Encrypts token in Android Keystore              in Room (client_credentials table).
 3. GET /v1/health  (unauthenticated)        -----> Checks Ktor server + loaded model state.
    GET /v1/models & /v1/capabilities        -----> Validates Bearer token; returns model & 32K ctx.
-4. POST /v1/chat/completions (Bearer)       -----> Queues onto single shared Gemma 3 / 4 instance.
+4. POST /v1/chat/completions (Bearer)       -----> Queues onto single shared LiteRT-LM instance.
    Receives JSON or SSE stream              <----- Streams data: {...} chunks + data: [DONE]
 5. POST /v1/cancel (Bearer, optional)       -----> Cancels only requests owned by your client.
 ```
 
-> **Important Lifecycle Rule:** The provider's foreground service (`ProviderService`) is intentionally **non-sticky**. If the user stops the API or Android reclaims background processes, subsequent calls fail to connect cleanly—always offer a one-tap **Open Provider** recovery action rather than crashing.
+> **Important Lifecycle Rule:** The provider's foreground service (`ProviderService`) runs with `START_STICKY` and `stopWithTask="false"` so the loaded LLM and loopback server stay active even after the user closes the provider UI. However, if the user explicitly stops the API, unloads the model, reboots the device, or Android reclaims the process under extreme memory pressure, subsequent calls fail cleanly—always offer a one-tap **Open Provider** recovery action rather than crashing.
 
 ---
 
@@ -353,7 +353,7 @@ Call on startup to inspect dynamic limits and enabled provider tools:
 
 | Field | Type | Required | Notes |
 |---|---|---|---|
-| `model` | `string` | No | Use `"auto"` (recommended) or active `id` / `"default"` / `"gemma-4"` / `"gemma-3"`. Unknown models return `404`. |
+| `model` | `string` | No | Use `"auto"` (recommended) or active `id` / `"default"` / `"gemma-4"` / `"qwen"`. Unknown models return `404`. |
 | `messages` | `array` | **Yes** | Objects with `role` (`"system" \| "user" \| "assistant" \| "tool"`), `content`, and optional `tool_call_id`, `name`. Must include at least one `"user"` or `"tool"` message. |
 | `temperature` | `float` | No | `0.0 .. 2.0` (provider default if omitted). |
 | `max_tokens` | `int` | No | `1 .. 32768` (clamped by client permission & provider cap). |
@@ -463,10 +463,10 @@ All non-2xx HTTP responses follow `{"error":{"message":"...","type":"...","code"
 
 ## 6. Context Budgeting, Model Support & Scope Boundaries
 
-- **Supported Models:** Works seamlessly across Gemma 3 (`.task` / `.litertlm`) and all Gemma 4 tiers (`E2B`, `E4B`, `12B`, `26B-A4B`, `31B`) when you pass `"model": "auto"`.
+- **Supported Models:** Works seamlessly across all LiteRT-LM (`.litertlm`) Gemma 4 tiers (`E2B`, `E4B`, `12B`, `26B-A4B`, `31B`) and compact Qwen (`qwen3-0.6b`, `qwen3.5-0.8b`) models when you pass `"model": "auto"`.
 - **Up to 32K Context Window:** Always read `GET /v1/capabilities` on connect (`context_window_tokens`, `default_max_tokens`, `max_tokens_limit`) and keep your local history bounded so `prompt_tokens + max_tokens <= context_window_tokens`.
-- **Privacy Guarantee:** Your app owns conversation storage; the provider does **not** persist prompt text or model responses in its database and never requires internet access after model download.
-- **What Is Out of Scope for the Provider:** UOAI Provider exposes **text chat & tool calling only**. Embeddings (`embeddings: false`), Speech-to-Text / audio capture, multimodal vision inputs, and app-specific privacy/consent flows must be handled inside your own client app before calling `/v1/chat/completions`.
+- **Privacy Guarantee:** Your app owns its conversation storage; the provider does **not** persist external client API prompts or model responses in its database and never requires internet access after model download.
+- **Audio (ASR & TTS) & Scope Boundaries:** In addition to chat and tool calling, UOAI Provider exposes offline Speech-to-Text (`/v1/audio/transcriptions`, `/v1/audio/stream`) and offline neural Text-to-Speech (`/v1/audio/speech`, `/v1/audio/tts/*`) — see [`AUDIO_API_DOCUMENTATION.md`](AUDIO_API_DOCUMENTATION.md). Embeddings (`embeddings: false`) and app-specific consent flows remain the client app's responsibility.
 
 ---
 

@@ -45,7 +45,7 @@ Client Android App                              Universal Offline AI Provider
 6. GET /v1/health (unauthenticated) ----------> Returns model_state, model_loaded
 7. GET /v1/capabilities (Bearer token) -------> Returns max_tokens_limit (32768),
                                                    context_window_tokens, provider_tools
-8. POST /v1/chat/completions (Bearer) --------> Queues & executes on shared Gemma 3
+8. POST /v1/chat/completions (Bearer) --------> Queues & executes on shared LiteRT-LM model
    Receives JSON or SSE stream  <-------------- Streams data: {...} chunks + [DONE]
 9. POST /v1/cancel (Bearer, optional) --------> Cancels only this client's request_id
 ```
@@ -65,6 +65,11 @@ Client Android App                              Universal Offline AI Provider
 | `GET` | `/v1/audio/status` | Yes | Live audio engine status (`gemma4_audio_ready`, preferred provider, queue depth) |
 | `POST` | `/v1/audio/models/load` | Yes | Preload a local Whisper or Cactus ASR model (`asr_model_control`) |
 | `POST` | `/v1/audio/models/unload` | Yes | Unload active local Whisper/Cactus ASR models (`asr_model_control`) |
+| `GET` | `/v1/audio/tts/models` | Yes | Lists installed/available offline neural TTS models, voices, and hardware compatibility (`text_to_speech`) |
+| `GET` | `/v1/audio/tts/recommend` | Yes | Returns runtime RAM/VRAM compatibility table and safest TTS quantization (`text_to_speech`) |
+| `POST` | `/v1/audio/speech` | Yes | Synthesizes offline speech (`wav`, `pcm`, `f32le`) with optional streaming & voice cloning (`text_to_speech`) |
+| `POST` | `/v1/audio/tts/models/load` | Yes | Preload an installed TTS model with memory-guard check (`tts_model_control`) |
+| `POST` | `/v1/audio/tts/models/unload` | Yes | Unload active TTS runtime and release RAM (`tts_model_control`) |
 | `POST` | `/v1/cancel` | Yes | Cancels a queued or running LLM or audio request owned by the caller |
 
 | Limit / Policy | Value | Notes |
@@ -263,12 +268,12 @@ Returns active server limits, context window, default generation budget, and cur
 ---
 
 ### 4.4 `POST /v1/chat/completions` (Authenticated)
-Executes chat inference on the single shared Gemma 4 / Gemma 3 instance via the priority scheduler.
+Executes chat inference on the single shared LiteRT-LM (Gemma 4 / Qwen) instance via the priority scheduler.
 
 #### Request Fields
 | Field | Type | Required | Default | Constraints & Notes |
 |---|---|---|---|---|
-| `model` | `string` | No | Active model ID | Accepts `"auto"`, `"default"`, the active model's `id` (`gemma-4-e2b`, `gemma-4-e4b`, `gemma-4-12b`, `gemma-4-26b-a4b`, `gemma-4-31b`, `gemma-3`), `name`, or family alias (`"gemma-4"` / `"gemma-3"`); unknown models return HTTP `404 model_not_found` |
+| `model` | `string` | No | Active model ID | Accepts `"auto"` (recommended), `"default"`, the active model's `id` (`gemma-4-e2b`, `gemma-4-e4b`, `gemma-4-12b`, `gemma-4-26b-a4b`, `gemma-4-31b`, `qwen3-0.6b`, `qwen3.5-0.8b`), `name`, or family alias (`"gemma-4"` / `"qwen"`); unknown models return HTTP `404 model_not_found` |
 | `messages` | `array` | **Yes** | — | Non-empty list; must include at least one `"user"` or `"tool"` role message |
 | `temperature` | `float` | No | Provider setting (`0.7`) | Must be in `0.0 .. 2.0` |
 | `max_tokens` | `int` | No | Provider setting (`2048`) | Validated `1 .. 32768`; effective cap = `min(max_tokens, client_permission.maxTokens, 32768)` |
@@ -333,13 +338,13 @@ If the model is not ready before headers are flushed, the server responds with H
 
 **SSE Event Stream (`200 OK`, `text/event-stream`):**
 ```text
-data: {"id":"chatcmpl-8b26e9d9-...","object":"chat.completion.chunk","created":1795105166,"model":"gemma-3","choices":[{"index":0,"delta":{"role":"assistant"}}]}
+data: {"id":"chatcmpl-8b26e9d9-...","object":"chat.completion.chunk","created":1795105166,"model":"gemma-4-e2b","choices":[{"index":0,"delta":{"role":"assistant"}}]}
 
-data: {"id":"chatcmpl-8b26e9d9-...","object":"chat.completion.chunk","created":1795105166,"model":"gemma-3","choices":[{"index":0,"delta":{"content":"Neural"}}]}
+data: {"id":"chatcmpl-8b26e9d9-...","object":"chat.completion.chunk","created":1795105166,"model":"gemma-4-e2b","choices":[{"index":0,"delta":{"content":"Neural"}}]}
 
-data: {"id":"chatcmpl-8b26e9d9-...","object":"chat.completion.chunk","created":1795105166,"model":"gemma-3","choices":[{"index":0,"delta":{"content":" networks"}}]}
+data: {"id":"chatcmpl-8b26e9d9-...","object":"chat.completion.chunk","created":1795105166,"model":"gemma-4-e2b","choices":[{"index":0,"delta":{"content":" networks"}}]}
 
-data: {"id":"chatcmpl-8b26e9d9-...","object":"chat.completion.chunk","created":1795105166,"model":"gemma-3","choices":[{"index":0,"delta":{},"finish_reason":"stop"}]}
+data: {"id":"chatcmpl-8b26e9d9-...","object":"chat.completion.chunk","created":1795105166,"model":"gemma-4-e2b","choices":[{"index":0,"delta":{},"finish_reason":"stop"}]}
 
 data: [DONE]
 ```
@@ -497,7 +502,7 @@ The `:sdk` module compiles to `sdk/build/outputs/aar/sdk-release.aar` (and `sdk-
 `sdk-release.aar` includes:
 - **Embedded R8/ProGuard rules (`consumer-rules.pro`):** Consuming apps using `isMinifyEnabled = true` keep SDK public APIs and `kotlinx.serialization` DTO serializers automatically.
 - **Auto-merged manifest & loopback security:** `android.permission.INTERNET`, `<queries><package android:name="com.uoai.provider" /></queries>`, and `android:networkSecurityConfig="@xml/uoai_network_security_config"` (loopback-only cleartext for `127.0.0.1` / `localhost`) are merged automatically from the AAR. *(If your app defines its own `networkSecurityConfig`, add `tools:replace="android:networkSecurityConfig"` on `<application>` and whitelist `127.0.0.1`/`localhost`.)*
-- **Model-agnostic default:** `ClientConfig.model` defaults to `"auto"`, routing requests to whichever Gemma 3 or Gemma 4 model is currently loaded on the provider.
+- **Model-agnostic default:** `ClientConfig.model` defaults to `"auto"`, routing requests to whichever LiteRT-LM model (Gemma 4 or Qwen) is currently loaded on the provider.
 
 ### 7.1 Gradle Setup
 
@@ -800,7 +805,8 @@ For `"stream": true`:
 - Keep conversation history inside your client app; the provider persists request metadata only, never prompt text.
 
 ### 9.2 Handling Provider Lifecycle (`ProviderService`)
-- `ProviderService` is intentionally **non-sticky** (`START_NOT_STICKY`): if the user stops the API or Android terminates the background process under extreme memory pressure, your next request throws `ProviderNotRunningException` (`ConnectException`).
+- `ProviderService` runs as a persistent foreground service (`START_STICKY`, `android:stopWithTask="false"`) so a loaded model and the loopback API server stay resident even if the user closes or swipes away the provider UI.
+- If the user explicitly stops the API, unloads the model, reboots the device, or Android terminates the process under extreme memory pressure, your next request throws `ProviderNotRunningException` (`ConnectException`) or `ModelNotReadyException` (`503`).
 - Offer a one-tap recovery button in your client app to open the provider app so the user can tap **Start API** / **Load Model**:
   ```kotlin
   packageManager.getLaunchIntentForPackage("com.uoai.provider")?.let { startActivity(it) }
@@ -820,7 +826,7 @@ curl -s -H "Authorization: Bearer $TOKEN" http://127.0.0.1:8765/v1/capabilities
 
 # 3. Streaming SSE test
 curl -s -N -H "Authorization: Bearer $TOKEN" -H "Content-Type: application/json" \
-  -d '{"model":"gemma-3","messages":[{"role":"user","content":"Hello!"}],"stream":true,"max_tokens":128}' \
+  -d '{"model":"auto","messages":[{"role":"user","content":"Hello!"}],"stream":true,"max_tokens":128}' \
   http://127.0.0.1:8765/v1/chat/completions
 ```
 

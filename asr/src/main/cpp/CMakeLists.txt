@@ -97,4 +97,40 @@ if (EXISTS "${CACTUS_STATIC_LIB}")
     )
 endif()
 
+# Telegram TinyASR (GPL-3.0+) native INT4 speech engine + Silero VAD + TinyLID + TinyPar.
+# Built as an independent shared library (libuoai_tinyasr.so) so whisper_jni & cactus_jni stay decoupled.
+set(TINYASR_STATIC_LIB "${CMAKE_CURRENT_SOURCE_DIR}/tinyasr/${ANDROID_ABI}/libtinyasr.a")
+if (EXISTS "${TINYASR_STATIC_LIB}")
+    add_library(uoai_tinyasr SHARED
+        tinyasr_jni.cpp
+    )
+
+    target_include_directories(uoai_tinyasr PRIVATE
+        "${CMAKE_CURRENT_SOURCE_DIR}/tinyasr"
+    )
+
+    target_compile_options(uoai_tinyasr PRIVATE
+        -O3
+        -ffunction-sections
+        -fdata-sections
+        -fvisibility=hidden
+    )
+
+    target_link_options(uoai_tinyasr PRIVATE
+        -Wl,-z,max-page-size=16384
+        -Wl,--gc-sections
+        -Wl,--exclude-libs,ALL
+    )
+
+    find_library(m-lib m)
+    find_library(dl-lib dl)
+
+    target_link_libraries(uoai_tinyasr PRIVATE
+        "${TINYASR_STATIC_LIB}"
+        ${log-lib}
+        ${m-lib}
+        ${dl-lib}
+    )
+endif()
+
 

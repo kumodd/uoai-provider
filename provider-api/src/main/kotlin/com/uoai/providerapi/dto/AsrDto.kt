@@ -57,6 +57,13 @@ data class AudioStatusResponse(
 }
 
 @Serializable
+data class TranscriptionWordDto(
+    val word: String,
+    val start: Double,
+    val end: Double,
+)
+
+@Serializable
 data class TranscriptionResponse(
     val id: String,
     val text: String,
@@ -65,6 +72,8 @@ data class TranscriptionResponse(
     val provider: String? = null,
     @SerialName("roman_hinglish") val romanHinglish: String? = null,
     @SerialName("devanagari_hinglish") val devanagariHinglish: String? = null,
+    val paragraphs: List<String>? = null,
+    val words: List<TranscriptionWordDto>? = null,
 )
 
 @Serializable
@@ -89,6 +98,8 @@ data class VerboseTranscriptionResponse(
     val provider: String? = null,
     @SerialName("roman_hinglish") val romanHinglish: String? = null,
     @SerialName("devanagari_hinglish") val devanagariHinglish: String? = null,
+    val paragraphs: List<String>? = null,
+    val words: List<TranscriptionWordDto>? = null,
 )
 
 @Serializable
@@ -107,6 +118,9 @@ data class AudioStreamEventDto(
     val provider: String? = null,
     @SerialName("roman_hinglish") val romanHinglish: String? = null,
     @SerialName("devanagari_hinglish") val devanagariHinglish: String? = null,
+    val partial: Boolean? = null,
+    val paragraphs: List<String>? = null,
+    val words: List<TranscriptionWordDto>? = null,
 )
 
 @Serializable

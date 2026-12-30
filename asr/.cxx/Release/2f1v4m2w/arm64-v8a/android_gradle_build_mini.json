@@ -57,6 +57,12 @@
       "output": "/Users/kumodyadav/Desktop/UOAIP/asr/.cxx/Release/2f1v4m2w/arm64-v8a/whisper.cpp/src/libparakeet.a",
       "runtimeFiles": []
     },
+    "uoai_tinyasr::@6890427a1f51a3e7e1df": {
+      "artifactName": "uoai_tinyasr",
+      "abi": "arm64-v8a",
+      "output": "/Users/kumodyadav/Desktop/UOAIP/asr/build/intermediates/cxx/Release/2f1v4m2w/obj/arm64-v8a/libuoai_tinyasr.so",
+      "runtimeFiles": []
+    },
     "ggml::@74253485f3a7ec30fb13": {
       "artifactName": "ggml",
       "abi": "arm64-v8a",

@@ -1,33 +1,37 @@
 # Client Integration & Build Guide
 
 ## 1. Prerequisites & Toolchain
-- **JDK 17** is required for Gradle 8.14 / AGP 8.9.1:
+- **JDK 17** is required for Gradle `8.14` / AGP `8.13.2` / Kotlin `2.3.21`:
   ```bash
   export JAVA_HOME=$(/usr/libexec/java_home -v 17)
   ```
-- **Android SDK:** `compileSdk = 35`, `minSdk = 26`.
+- **Android SDK & NDK:** `compileSdk = 36`, `targetSdk = 36`, `minSdk = 26`, NDK `28.2.13676358`, ABI `arm64-v8a`.
 
-## 2. Building the Project, SDK AAR, and Multiple Clients
+## 2. Building the Project, SDK AAR, and Release Bundle
 ```bash
-# Run all unit tests across all modules
+# Run all unit tests across all modules (27 suites, 124 tests)
 ./gradlew testDebugUnitTest
 
-# Assemble the Provider APK, Sample Client APK, and reusable SDK AAR
-./gradlew :provider-app:assembleDebug :sample-client:assembleDebug :sdk:assembleDebug
+# Assemble the Provider debug APK and reusable Client SDK AAR
+./gradlew :provider-app:assembleDebug :sdk:assembleRelease
 
-# Assemble a second independent client APK with a distinct applicationId
+# Build signed production release Android App Bundle (.aab) and release APK
+./gradlew :provider-app:bundleRelease :provider-app:assembleRelease
+
+# Optional: if :sample-client is present in your workspace
+./gradlew :sample-client:assembleDebug
 ./gradlew :sample-client:assembleDebug -PclientAppId=com.uoai.sample2
 ```
 
 Artifacts produced:
-- Provider APK: `provider-app/build/outputs/apk/debug/provider-app-debug.apk`
-- Client SDK AAR: `sdk/build/outputs/aar/sdk-debug.aar` (~90 KB, contains zero model weights)
-- Sample Client APK: `sample-client/build/outputs/apk/debug/sample-client-debug.apk` (~2.5 MB, contains zero model weights)
+- Signed Release AAB: `provider-app/build/outputs/bundle/release/provider-app-release.aab` (`29.08 MB`, R8 fullMode + resource shrinking + 16 KB aligned `.so` libs)
+- Signed Release APK: `provider-app/build/outputs/apk/release/provider-app-release.apk` (`55.28 MB`, `arm64-v8a`)
+- Client SDK AAR: `sdk/build/outputs/aar/sdk-release.aar` (~90–112 KB, zero model weights or native libraries)
 
 ## 3. Integrating the Kotlin SDK (`:sdk`)
 
 ### AndroidManifest.xml
-Declare package visibility for the provider and loopback cleartext traffic:
+`sdk-release.aar` automatically merges `INTERNET`, `<queries><package android:name="com.uoai.provider" /></queries>`, and a loopback-only `networkSecurityConfig` (`127.0.0.1` / `localhost`). If you are integrating without the AAR or overriding `networkSecurityConfig`, declare:
 ```xml
 <uses-permission android:name="android.permission.INTERNET" />
 <queries>
@@ -56,6 +60,7 @@ override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) 
 ```
 
 ### Non-Streaming & Streaming Inference
+Use `"auto"` (the SDK default) so requests route automatically to whichever LiteRT-LM model (Gemma 4 or Qwen) is currently loaded on the provider:
 ```kotlin
 // Verify provider health & token validity
 val health = ai.connect()
@@ -63,7 +68,7 @@ val health = ai.connect()
 // Non-streaming generation
 val response = ai.generate(
     prompt = "Explain neural networks in one sentence.",
-    model = "gemma-3",
+    model = "auto",
     maxTokens = 128
 )
 println(response.text)
@@ -99,3 +104,7 @@ val calcAnswer = ai.generate(
     useProviderTools = true
 )
 ```
+
+### Audio (ASR & TTS) and Full Handover Docs
+- For Speech-to-Text (`/v1/audio/transcriptions`, `/v1/audio/stream`) and offline Text-to-Speech (`/v1/audio/speech`, `/v1/audio/tts/*`), see [AUDIO_API_DOCUMENTATION.md](AUDIO_API_DOCUMENTATION.md).
+- For the complete external developer integration playbook (both `:sdk` AAR and direct OkHttp/SSE), see [EXTERNAL_DEVELOPER_HANDOVER.md](EXTERNAL_DEVELOPER_HANDOVER.md) and [API_SPECIFICATION.md](API_SPECIFICATION.md).

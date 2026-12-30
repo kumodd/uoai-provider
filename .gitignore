@@ -11,4 +11,6 @@ signing/*.properties
 docs/KEYSTORES.md
 uoai-chat-app/KEYSTORES.md
 playstore-assets/
+assets/raw_footage/
+.cache/
 .DS_Store

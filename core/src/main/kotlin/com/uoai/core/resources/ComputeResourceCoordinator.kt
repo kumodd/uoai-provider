@@ -127,6 +127,7 @@ class ComputeResourceCoordinator(
 ) {
     private val cpuComputeMutex = Mutex()
     private val trimListeners = CopyOnWriteArrayList<(Int) -> Unit>()
+    private val llmStartListeners = CopyOnWriteArrayList<() -> Unit>()
     private val _snapshot = MutableStateFlow(buildSnapshot(llmGen = false, llmCpu = false, asrBusy = false))
     val snapshot: StateFlow<ResourceSnapshot> = _snapshot.asStateFlow()
 
@@ -139,6 +140,11 @@ class ComputeResourceCoordinator(
 
     fun registerTrimListener(listener: (trimLevel: Int) -> Unit) {
         trimListeners.add(listener)
+    }
+
+    /** Notified immediately before a Text LLM inference starts so low-RAM engines can release memory. */
+    fun registerLlmStartListener(listener: () -> Unit) {
+        llmStartListeners.add(listener)
     }
 
     @Suppress("DEPRECATION")
@@ -198,6 +204,7 @@ class ComputeResourceCoordinator(
         val serialize = onCpu || policyProvider() == ComputeCoexistencePolicy.STRICT_SERIAL
         return if (serialize) {
             cpuComputeMutex.withLock {
+                notifyLlmStart()
                 updateFlags(llmGen = true, llmCpu = onCpu)
                 try {
                     block()
@@ -206,12 +213,19 @@ class ComputeResourceCoordinator(
                 }
             }
         } else {
+            notifyLlmStart()
             updateFlags(llmGen = true, llmCpu = false)
             try {
                 block()
             } finally {
                 updateFlags(llmGen = false, llmCpu = false)
             }
+        }
+    }
+
+    private fun notifyLlmStart() {
+        for (listener in llmStartListeners) {
+            runCatching { listener() }
         }
     }
 

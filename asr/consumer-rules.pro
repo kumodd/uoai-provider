@@ -1,6 +1,7 @@
 # Keep JNI native bridges and C++ callback entry points
 -keep class com.uoai.asr.runtime.WhisperNative** { *; }
 -keep class com.uoai.asr.runtime.CactusNative** { *; }
+-keep class com.uoai.asr.runtime.TinyAsrNative** { *; }
 -keepclasseswithmembernames,includedescriptorclasses class com.uoai.asr.** {
     native <methods>;
 }

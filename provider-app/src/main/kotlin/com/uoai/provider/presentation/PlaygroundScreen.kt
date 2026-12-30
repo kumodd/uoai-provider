@@ -96,13 +96,17 @@ fun VoicePlaygroundContent(
         VoiceCaptureEngine.AKSHAR_LITE_V4,
         VoiceCaptureEngine.SHRUTI_HI,
     )
-    val selectedCactusKind = selectedEngine.toAsrEngineKindOrNull()?.takeIf { it != AsrEngineKind.WHISPER }
+    val selectedCactusKind = selectedEngine.toAsrEngineKindOrNull()?.takeIf {
+        it != AsrEngineKind.WHISPER && it != AsrEngineKind.TINY_ASR
+    }
     val selectedCactusSpec = selectedCactusKind?.let { HinglishModelCatalog.specFor(it) }
     val selectedCactusInstalled = selectedCactusKind?.let { hSt.isInstalled(it) } == true
+    val tinySt = asrState.tinyAsr
     val selectedEngineReady = when (selectedEngine) {
         VoiceCaptureEngine.WHISPER_ASR -> whisperReady
         VoiceCaptureEngine.AKSHAR_V4, VoiceCaptureEngine.AKSHAR_LITE_V4, VoiceCaptureEngine.SHRUTI_HI -> selectedCactusInstalled
-        VoiceCaptureEngine.COMPARE -> whisperReady || hSt.installed.isNotEmpty()
+        VoiceCaptureEngine.TINY_ASR -> tinySt.hasAnyInstalled()
+        VoiceCaptureEngine.COMPARE -> whisperReady || hSt.installed.isNotEmpty() || tinySt.hasAnyInstalled()
         VoiceCaptureEngine.LLM_DIRECT -> llmCanTranscribe
     }
 
@@ -182,6 +186,7 @@ fun VoicePlaygroundContent(
                                 Text(
                                     text = when (selectedEngine) {
                                         VoiceCaptureEngine.WHISPER_ASR -> asrSt.activePreset.displayName
+                                        VoiceCaptureEngine.TINY_ASR -> tinySt.loadedPackId?.let { "TinyASR ($it)" } ?: "TinyASR (INT4)"
                                         VoiceCaptureEngine.COMPARE -> "Compare Mode (${pg.compareSelectedEngines.size} engines)"
                                         else -> selectedCactusSpec?.displayName ?: selectedEngine.label
                                     },
@@ -315,6 +320,7 @@ fun VoicePlaygroundContent(
                         ) {
                             listOf(
                                 VoiceCaptureEngine.WHISPER_ASR,
+                                VoiceCaptureEngine.TINY_ASR,
                                 VoiceCaptureEngine.AKSHAR_V4,
                                 VoiceCaptureEngine.AKSHAR_LITE_V4,
                                 VoiceCaptureEngine.SHRUTI_HI,
@@ -322,6 +328,7 @@ fun VoicePlaygroundContent(
                             ).forEach { eng ->
                                 val installedDot = when (eng) {
                                     VoiceCaptureEngine.WHISPER_ASR -> asrSt.isSelectedInstalled
+                                    VoiceCaptureEngine.TINY_ASR -> tinySt.hasAnyInstalled()
                                     VoiceCaptureEngine.AKSHAR_V4 -> hSt.isInstalled(AsrEngineKind.AKSHAR_V4)
                                     VoiceCaptureEngine.AKSHAR_LITE_V4 -> hSt.isInstalled(AsrEngineKind.AKSHAR_LITE_V4)
                                     VoiceCaptureEngine.SHRUTI_HI -> hSt.isInstalled(AsrEngineKind.SHRUTI_HI)
@@ -368,7 +375,11 @@ fun VoicePlaygroundContent(
                             ) {
                                 AsrEngineKind.entries.forEach { kind ->
                                     val checked = kind in pg.compareSelectedEngines
-                                    val isAvail = if (kind == AsrEngineKind.WHISPER) asrSt.isSelectedInstalled else hSt.isInstalled(kind)
+                                    val isAvail = when (kind) {
+                                        AsrEngineKind.WHISPER -> asrSt.isSelectedInstalled
+                                        AsrEngineKind.TINY_ASR -> tinySt.hasAnyInstalled()
+                                        else -> hSt.isInstalled(kind)
+                                    }
                                     FilterChip(
                                         selected = checked,
                                         enabled = !pg.recording && !pg.running,

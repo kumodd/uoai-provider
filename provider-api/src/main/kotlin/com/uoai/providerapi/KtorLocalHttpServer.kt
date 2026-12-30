@@ -7,6 +7,8 @@ import com.uoai.asr.audio.AudioDecoder
 import com.uoai.asr.audio.DefaultAudioDecoder
 import com.uoai.asr.engines.HinglishModelManager
 import com.uoai.asr.engines.SpeechEngineRegistry
+import com.uoai.asr.engines.TinyAsrEngine
+import com.uoai.asr.engines.TinyAsrModelManager
 import com.uoai.clients.ClientRegistry
 import com.uoai.inference.InferenceEngine
 import com.uoai.inference.InferenceSettings
@@ -42,6 +44,8 @@ class KtorLocalHttpServer(
     private val asrAuditLogger: AsrAuditLogger? = null,
     private val speechEngineRegistry: SpeechEngineRegistry? = null,
     private val hinglishModelManager: HinglishModelManager? = null,
+    private val tinyAsrEngine: TinyAsrEngine? = null,
+    private val tinyAsrModelManager: TinyAsrModelManager? = null,
     private val externalProviderRegistry: ExternalAudioProviderRegistry = ExternalAudioProviderRegistry(),
     private val externalProviderClient: ExternalAudioProviderClient = HttpExternalAudioProviderClient(),
     private val ttsEngine: TtsEngine? = null,
@@ -73,6 +77,8 @@ class KtorLocalHttpServer(
                         asrAuditLogger = asrAuditLogger,
                         speechEngineRegistry = speechEngineRegistry,
                         hinglishModelManager = hinglishModelManager,
+                        tinyAsrEngine = tinyAsrEngine,
+                        tinyAsrModelManager = tinyAsrModelManager,
                         externalProviderRegistry = externalProviderRegistry,
                         externalProviderClient = externalProviderClient,
                         ttsEngine = ttsEngine,

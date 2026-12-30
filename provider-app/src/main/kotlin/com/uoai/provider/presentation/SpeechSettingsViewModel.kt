@@ -37,6 +37,9 @@ import com.uoai.asr.engines.HinglishModelsStatus
 import com.uoai.asr.engines.HinglishScriptConverter
 import com.uoai.asr.engines.HinglishTranscript
 import com.uoai.asr.engines.SpeechEngineRegistry
+import com.uoai.asr.engines.TinyAsrEngine
+import com.uoai.asr.engines.TinyAsrModelManager
+import com.uoai.asr.engines.TinyAsrModelsStatus
 import com.uoai.core.common.DispatcherProvider
 import com.uoai.core.resources.ComputeCoexistencePolicy
 import com.uoai.core.resources.ComputeResourceCoordinator
@@ -78,6 +81,7 @@ enum class VoiceCaptureEngine(val label: String) {
     AKSHAR_V4("Akshar v4"),
     AKSHAR_LITE_V4("Akshar Lite"),
     SHRUTI_HI("Shruti"),
+    TINY_ASR("TinyASR"),
     LLM_DIRECT("LLM"),
     COMPARE("Compare"),
     ;
@@ -87,6 +91,7 @@ enum class VoiceCaptureEngine(val label: String) {
         AKSHAR_V4 -> AsrEngineKind.AKSHAR_V4
         AKSHAR_LITE_V4 -> AsrEngineKind.AKSHAR_LITE_V4
         SHRUTI_HI -> AsrEngineKind.SHRUTI_HI
+        TINY_ASR -> AsrEngineKind.TINY_ASR
         LLM_DIRECT, COMPARE -> null
     }
 
@@ -96,6 +101,7 @@ enum class VoiceCaptureEngine(val label: String) {
             AsrEngineKind.AKSHAR_V4 -> AKSHAR_V4
             AsrEngineKind.AKSHAR_LITE_V4 -> AKSHAR_LITE_V4
             AsrEngineKind.SHRUTI_HI -> SHRUTI_HI
+            AsrEngineKind.TINY_ASR -> TINY_ASR
         }
     }
 }
@@ -180,6 +186,7 @@ data class ExternalProviderUiItem(
 data class SpeechSettingsUiState(
     val status: AsrModelStatus = AsrModelStatus(),
     val hinglish: HinglishModelsStatus = HinglishModelsStatus(),
+    val tinyAsr: TinyAsrModelsStatus = TinyAsrModelsStatus(),
     val settings: AsrSettings = AsrSettings(),
     val queue: AsrQueueSnapshot = AsrQueueSnapshot(),
     val resources: ResourceSnapshot = ResourceSnapshot(),
@@ -197,6 +204,8 @@ class SpeechSettingsViewModel @Inject constructor(
     private val modelManager: AsrModelManager,
     private val asrEngine: AsrEngine,
     private val hinglishModelManager: HinglishModelManager,
+    private val tinyAsrModelManager: TinyAsrModelManager,
+    private val tinyAsrEngine: TinyAsrEngine,
     private val engineRegistry: SpeechEngineRegistry,
     private val comparisonRunner: AsrComparisonRunner,
     private val externalProviderRegistry: ExternalAudioProviderRegistry,
@@ -236,18 +245,19 @@ class SpeechSettingsViewModel @Inject constructor(
     private val recordActive = AtomicBoolean(false)
 
     val state: StateFlow<SpeechSettingsUiState> = combine(
-        combine(modelManager.status, hinglishModelManager.status) { w, h -> w to h },
+        combine(modelManager.status, hinglishModelManager.status, tinyAsrModelManager.status) { w, h, t -> Triple(w, h, t) },
         combine(settingsRepo.settings, externalProviderRegistry.providers, externalProviderError) { cfg, ext, extErr ->
             Triple(cfg, ext, extErr)
         },
         combine(asrEngine.queueState, llmModelManager.status) { q, llm -> q to llm },
         resourceCoordinator.snapshot,
         combine(playgroundState, storageBump) { pg, _ -> pg },
-    ) { (st, hSt), (cfg, extList, extErr), (q, llmSt), res, pg ->
+    ) { (st, hSt, tSt), (cfg, extList, extErr), (q, llmSt), res, pg ->
         val gemmaAudioReady = (llmSt.state == ModelState.READY || llmSt.state == ModelState.GENERATING) && llmSt.supportsAudioInput
         SpeechSettingsUiState(
             status = st,
             hinglish = hSt,
+            tinyAsr = tSt,
             settings = cfg,
             queue = q,
             resources = res,
@@ -390,6 +400,41 @@ class SpeechSettingsViewModel @Inject constructor(
     fun deleteHinglishModel(kind: AsrEngineKind) {
         viewModelScope.launch(dispatchers.io) {
             runCatching { hinglishModelManager.delete(kind) }
+            storageBump.update { it + 1 }
+        }
+    }
+
+    // ---- Telegram TinyASR INT4 Language Pack Management ----
+
+    fun downloadTinyAsrPack(packId: String) {
+        viewModelScope.launch(dispatchers.io) {
+            runCatching { tinyAsrModelManager.download(packId) }
+            storageBump.update { it + 1 }
+        }
+    }
+
+    fun cancelTinyAsrDownload() {
+        tinyAsrModelManager.cancelDownload()
+        storageBump.update { it + 1 }
+    }
+
+    fun loadTinyAsrPack(packId: String) {
+        viewModelScope.launch(dispatchers.io) {
+            runCatching { tinyAsrModelManager.ensureLoaded(packId) }
+            storageBump.update { it + 1 }
+        }
+    }
+
+    fun unloadTinyAsr() {
+        viewModelScope.launch(dispatchers.io) {
+            runCatching { tinyAsrModelManager.unload() }
+            storageBump.update { it + 1 }
+        }
+    }
+
+    fun deleteTinyAsrPack(packId: String) {
+        viewModelScope.launch(dispatchers.io) {
+            runCatching { tinyAsrModelManager.delete(packId) }
             storageBump.update { it + 1 }
         }
     }
@@ -944,7 +989,7 @@ class SpeechSettingsViewModel @Inject constructor(
 
                 val maxChunkSec = when (engine) {
                     VoiceCaptureEngine.LLM_DIRECT -> LLM_FILE_CHUNK_SEC
-                    VoiceCaptureEngine.AKSHAR_V4, VoiceCaptureEngine.AKSHAR_LITE_V4, VoiceCaptureEngine.SHRUTI_HI -> CACTUS_FILE_CHUNK_SEC
+                    VoiceCaptureEngine.AKSHAR_V4, VoiceCaptureEngine.AKSHAR_LITE_V4, VoiceCaptureEngine.SHRUTI_HI, VoiceCaptureEngine.TINY_ASR -> CACTUS_FILE_CHUNK_SEC
                     else -> WHISPER_FILE_CHUNK_SEC
                 }
                 val audioChunks = LiveAudioChunker.splitDecodedAudio(
@@ -1067,6 +1112,15 @@ class SpeechSettingsViewModel @Inject constructor(
                     rawText = res.text
                     detectedLang = res.language
                 }
+                VoiceCaptureEngine.TINY_ASR -> {
+                    val (full, _) = tinyAsrEngine.transcribeFullContext(
+                        pcm = chunk.samples,
+                        sampleRate = DecodedAudio.TARGET_SAMPLE_RATE,
+                        language = effectiveLang,
+                    )
+                    rawText = full.text
+                    detectedLang = full.language
+                }
                 VoiceCaptureEngine.LLM_DIRECT -> {
                     val (t, lang) = transcribeChunkWithLlm(chunk, effectiveLang, prevText)
                     rawText = t
@@ -1176,6 +1230,18 @@ class SpeechSettingsViewModel @Inject constructor(
                     onSuccess = { null },
                     onFailure = { it.message ?: "Failed to load ${kind.displayName}" },
                 )
+        }
+        VoiceCaptureEngine.TINY_ASR -> {
+            val pack = tinyAsrEngine.selectPack(null, null)
+            if (pack == null) {
+                "No TinyASR language pack installed. Download a pack in Models -> ASR."
+            } else {
+                runCatching { tinyAsrModelManager.ensureLoaded(pack.id) }
+                    .fold(
+                        onSuccess = { null },
+                        onFailure = { it.message ?: "Failed to load TinyASR (${pack.displayName})" },
+                    )
+            }
         }
         VoiceCaptureEngine.LLM_DIRECT -> ensureAudioCapableLlmReady()
         VoiceCaptureEngine.COMPARE -> null
@@ -1435,6 +1501,7 @@ class SpeechSettingsViewModel @Inject constructor(
         VoiceCaptureEngine.AKSHAR_V4,
         VoiceCaptureEngine.AKSHAR_LITE_V4,
         VoiceCaptureEngine.SHRUTI_HI,
+        VoiceCaptureEngine.TINY_ASR,
         -> ChunkedAudioConfig(
             sampleRate = sampleRate,
             // Cactus 4-bit Hinglish models decode much faster than Whisper; 2 s - 8 s chunks keep live latency snappy.

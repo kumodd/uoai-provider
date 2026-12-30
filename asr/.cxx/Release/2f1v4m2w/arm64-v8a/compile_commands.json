@@ -11,6 +11,11 @@
 },
 {
   "directory": "/Users/kumodyadav/Desktop/UOAIP/asr/.cxx/Release/2f1v4m2w/arm64-v8a",
+  "command": "/Users/kumodyadav/Library/Android/sdk/ndk/28.2.13676358/toolchains/llvm/prebuilt/darwin-x86_64/bin/clang++ --target=aarch64-none-linux-android26 --sysroot=/Users/kumodyadav/Library/Android/sdk/ndk/28.2.13676358/toolchains/llvm/prebuilt/darwin-x86_64/sysroot -Duoai_tinyasr_EXPORTS -I/Users/kumodyadav/Desktop/UOAIP/asr/src/main/cpp/tinyasr -g -DANDROID -fdata-sections -ffunction-sections -funwind-tables -fstack-protector-strong -no-canonical-prefixes -D_FORTIFY_SOURCE=2 -Wformat -Werror=format-security   -O3 -DNDEBUG  -O3 -DNDEBUG -ffunction-sections -fdata-sections -fvisibility=hidden -fPIC -O3 -ffunction-sections -fdata-sections -fvisibility=hidden -std=gnu++17 -o CMakeFiles/uoai_tinyasr.dir/tinyasr_jni.cpp.o -c /Users/kumodyadav/Desktop/UOAIP/asr/src/main/cpp/tinyasr_jni.cpp",
+  "file": "/Users/kumodyadav/Desktop/UOAIP/asr/src/main/cpp/tinyasr_jni.cpp"
+},
+{
+  "directory": "/Users/kumodyadav/Desktop/UOAIP/asr/.cxx/Release/2f1v4m2w/arm64-v8a",
   "command": "/Users/kumodyadav/Library/Android/sdk/ndk/28.2.13676358/toolchains/llvm/prebuilt/darwin-x86_64/bin/clang --target=aarch64-none-linux-android26 --sysroot=/Users/kumodyadav/Library/Android/sdk/ndk/28.2.13676358/toolchains/llvm/prebuilt/darwin-x86_64/sysroot -DGGML_SCHED_MAX_COPIES=4 -D_GNU_SOURCE -D_XOPEN_SOURCE=600 -I/Users/kumodyadav/Desktop/UOAIP/asr/src/main/cpp/whisper.cpp/ggml/src/. -I/Users/kumodyadav/Desktop/UOAIP/asr/.cxx/Release/2f1v4m2w/arm64-v8a/whisper.cpp/ggml/src -I/Users/kumodyadav/Desktop/UOAIP/asr/src/main/cpp/whisper.cpp/ggml/src/../include -g -DANDROID -fdata-sections -ffunction-sections -funwind-tables -fstack-protector-strong -no-canonical-prefixes -D_FORTIFY_SOURCE=2 -Wformat -Werror=format-security  -O3 -DNDEBUG  -O3 -DNDEBUG -ffunction-sections -fdata-sections -fvisibility=hidden -fPIC -pthread -std=gnu11 -o whisper.cpp/ggml/src/CMakeFiles/ggml-base.dir/ggml.c.o -c /Users/kumodyadav/Desktop/UOAIP/asr/src/main/cpp/whisper.cpp/ggml/src/ggml.c",
   "file": "/Users/kumodyadav/Desktop/UOAIP/asr/src/main/cpp/whisper.cpp/ggml/src/ggml.c"
 },

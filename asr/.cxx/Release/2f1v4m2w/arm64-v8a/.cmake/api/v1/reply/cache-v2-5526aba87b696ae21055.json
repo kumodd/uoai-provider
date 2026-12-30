@@ -3578,6 +3578,18 @@
 			"value" : "/usr/local"
 		},
 		{
+			"name" : "dl-lib",
+			"properties" : 
+			[
+				{
+					"name" : "HELPSTRING",
+					"value" : "Path to a library."
+				}
+			],
+			"type" : "FILEPATH",
+			"value" : "/Users/kumodyadav/Library/Android/sdk/ndk/28.2.13676358/toolchains/llvm/prebuilt/darwin-x86_64/sysroot/usr/lib/aarch64-linux-android/26/libdl.so"
+		},
+		{
 			"name" : "ggml_BINARY_DIR",
 			"properties" : 
 			[

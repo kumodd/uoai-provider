@@ -1,83 +1,150 @@
-# Architecture — Universal Offline AI Provider
+# Universal Offline AI Provider — Architecture
 
-## 1. High-Level Overview
+## System Overview
 
+```text
++---------------------------------------------------------------------------------------------------+
+|                             Provider App (:provider-app, com.uoai.provider)                       |
+|  ChatGPT-Style Chat-First UI (Chats + Rich Native Renderers: LaTeX Math, Canvas Charts/Mermaid,   |
+|  Code/Tables, Multimodal Attachments, Real-Time Voice Input, TTS Playback)                        |
+|  Unified Navigation Drawer: New Chat | Search & History | Models (LLM/ASR/TTS + Voice Lab) |      |
+|                             Overview | Clients | Plugins                                          |
+|  RegisterClientActivity (OS-verified IPC)  |  ProviderService (START_STICKY, stopWithTask=false)  |
++------------------------------------------------+--------------------------------------------------+
+                                                 |
+       +-----------------------------------------+-----------------------------------------+
+       v                                         v                                         v
++------------------------+            +-----------------------+               +------------------------+
+|  Client Management     |            |  Local Provider API   |               |  Inference (:inference)|
+|  (:client-management)  |            |  (:provider-api)      |               |  LiteRT-LM 0.19.1      |
+|  - OS caller pkg +     |            |  - Ktor CIO loopback  |               |  - Gemma 4 & Qwen      |
+|    SHA-256 cert pin    |            |    127.0.0.1:8765/v1  |               |    (.litertlm)         |
+|  - Token hash vault    |            |  - LLM, ASR & TTS     |               |  - CPU / GPU / NPU     |
+|  - Per-client perms    |            |    HTTP & SSE routes  |               |  - 512..32K context    |
++-----------+------------+            +-----------+-----------+               |  - Priority scheduler  |
+            |                                     |                           |  - Resumable download  |
+            |                  +------------------+------------------+        +-----------+------------+
+            |                  v                                     v                    |
+            |       +------------------------+          +------------------------+        |
+            |       |  ASR Engine (:asr)     |          |  TTS Engine (:tts)     |        |
+            |       |  - Gemma 4 direct audio|          |  - sherpa-onnx v2.0.3  |        |
+            |       |  - whisper.cpp (JNI)   |          |  - piper-phonemize     |        |
+            |       |  - Cactus 4.0 Hinglish |          |  - 7 voice families    |        |
+            |       |  - LiveAudioChunker    |          |  - RAM/VRAM guard      |        |
+            |       |  - External providers  |          |  - Streaming playback  |        |
+            |       +-----------+------------+          +-----------+------------+        |
+            |                   |                                   |                     |
+            +-------------------+-----------------+-----------------+---------------------+
+                                                  v
+                                +------------------------------------+
+                                |          Core (:core)              |
+                                |  - Room v2 DB (10 entities)        |
+                                |  - Keystore SecretVault (AES-GCM)  |
+                                |  - Hardware & memory profiler      |
+                                |  - Domain models & error envelopes |
+                                +------------------------------------+
+                                                  ^
+                                +------------------------------------+
+                                |        Plugins (:plugins)          |
+                                |  - calculator, device_info         |
+                                +------------------------------------+
+
+External Android Client Apps  ──(Intent REGISTER + Loopback HTTP/SSE 127.0.0.1:8765)──>  :provider-api
+  (Optionally using :sdk AAR — zero model weights, Keystore token vault, auto-merged manifest)
 ```
-+-------------------------------------------------------------------------+
-|                    Universal Offline AI Provider App                    |
-|                                                                         |
-|  +--------------------+   +------------------+   +-------------------+  |
-|  | Jetpack Compose UI |   | Registration     |   | ProviderService   |  |
-|  | 5-Tab M3 Console:  |   | Activity         |   | (Foreground Svc)  |  |
-|  | Overview / Model / |   | - OS Package &   |   |         |         |  |
-|  | Test / Clients /   |   |   Cert SHA-256   |   |         v         |  |
-|  | Plugins            |   |                  |   | Ktor CIO Server   |  |
-|  +---------+----------+   +--------+---------+   | 127.0.0.1:8765    |  |
-|            v                       v             +---------+---------+  |
-|  +---------------------------------------------------------+---------+  |
-|  | ClientRepository & PluginManager (Room DB + Audit Trail)          |  |
-|  +---------------------------------------------------------+---------+  |
-|                                                            |            |
-|                                                            v            |
-|  +-------------------------------------------------------------------+  |
-|  | DefaultInferenceEngine (PriorityQueue Scheduler, 1 active worker) |  |
-|  +---------------------------------+---------------------------------+  |
-|                                    |                                    |
-|                                    v                                    |
-|  +-------------------------------------------------------------------+  |
-|  | ModelManager -> CompositeInferenceRuntime                          |  |
-|  |   ├── LiteRtLmRuntimeAdapter (LiteRT-LM 0.19.1, .litertlm, Gemma 4)|  |
-|  |   └── GemmaRuntimeAdapter    (MediaPipe 0.10.27, .task, Gemma 3)   |  |
-|  | Single Shared Gemma 4 / Gemma 3 Instance in Native Heap            |  |
-|  +-------------------------------------------------------------------+  |
-+-------------------------------------------------------------------------+
-                   ^                                     ^
-                   | HTTP/SSE (127.0.0.1:8765)           | HTTP/SSE (127.0.0.1:8765)
-                   | Bearer uoai_<token>                 | Bearer uoai_<token>
-        +----------+-----------+              +----------+-----------+
-        | Client App 1         |              | Client App 2         |
-        | (com.uoai.sample)    |              | (com.uoai.sample2)   |
-        | +------------------+ |              | +------------------+ |
-        | | :sdk (90 KB AAR) | |              | | :sdk (90 KB AAR) | |
-        | +------------------+ |              | +------------------+ |
-        | No weights / runtime |              | No weights / runtime |
-        +----------------------+              +----------------------+
-```
 
-## 2. Module Boundaries
+---
 
-| Module | Responsibilities | Dependencies |
-|---|---|---|
-| `:provider-app` | 5-tab Material 3 Compose UI (`OverviewTab`, `ModelSettingsTab`, `PlaygroundTab`, `ClientsTab`, `PluginsTab`), `RegistrationActivity`, `ProviderService`, Hilt DI wiring (`AppModule`), `RoomRequestRecorder` | `:core`, `:inference`, `:provider-api`, `:client-management`, `:plugins`, `:android-integration` |
-| `:core` | `DispatcherProvider`, `SecretVault` (Android Keystore AES-256-GCM), Room `AppDatabase` and all 8 entities/DAOs | AndroidX Room, Kotlin Coroutines, Serialization |
-| `:inference` | `ModelState`, `ModelManager` (`load`/`reload`/`selectModel`), `ModelCatalog` (12 Gemma 4 + 5 Gemma 3 presets), `InferenceSettings` / `FileInferenceSettingsRepository` (`inference_settings.json`, context window 512–32K, max output up to 32K, backend Auto/CPU/GPU/NPU), `ModelDownloader` (resumable HF downloader + disk-space check), `ModelIntegrity`, `InferenceEngine`, `DefaultInferenceEngine` (priority scheduler), `InferenceRuntime`, `CompositeInferenceRuntime`, `LiteRtLmRuntimeAdapter` (`litertlm-android` 0.19.1), `GemmaRuntimeAdapter` (MediaPipe `tasks-genai` 0.10.27, `maxTopK = 128`), `MockInferenceRuntime` | `:core`, LiteRT-LM, MediaPipe GenAI |
-| `:provider-api` | `LocalHttpServer`, `KtorLocalHttpServer` (bound strictly to `127.0.0.1:8765`), `ProviderApi` routes, OpenAI-compatible DTOs, `ToolCallingSupport` | `:core`, `:inference`, `:client-management`, `:plugins`, Ktor Server CIO |
-| `:client-management` | `ClientRegistry`, `ClientRepository`, `CallerIdentityResolver` (OS package + signing cert SHA-256 verification), token hashing (`SHA-256`), per-client permissions & audit logging | `:core` |
-| `:plugins` | `PluginRegistry`, `PluginManager`, `SafeToolHandler`, predefined offline tools (`SafeCalculatorHandler`, `DeviceInfoHandler`) | `:core` |
-| `:android-integration` | Optional automation subsystem kept separate from core inference: `ApprovedIntentExecutor` and `OptInAccessibilityCapability` | `:core` |
-| `:sdk` | Standalone client library (`sdk-debug.aar`, 90 KB): `UniversalAIClient`, `ApiClient`, `TokenStore` (Keystore-backed), `ClientConfig`, typed exceptions | Kotlin Coroutines & Serialization only (zero LLM or provider dependencies) |
-| `:sample-client` | Independent Android client application (`com.uoai.sample`, and configurable via `-PclientAppId=com.uoai.sample2`) demonstrating registration, non-streaming, streaming, and cancellation | `:sdk` only |
+## Module Boundaries
 
-Architectural rules enforced:
-- `:inference` has **no** dependency on Jetpack Compose, Ktor, or Room.
-- `:provider-api` never invokes `GemmaRuntimeAdapter` directly; it communicates only with `InferenceEngine`, `ClientRegistry`, and `PluginRegistry`.
-- `:sdk` and `:sample-client` contain zero model weights and zero native LLM libraries.
+1. **`:provider-app`**
+   - Jetpack Compose (`Compose BOM 2025.04.01`) application using a **chat-first architecture**: launches directly into `ChatsScreen` with a unified navigation drawer (`New Chat`, searchable chat history with rename/delete, `Models` [LLM / ASR / TTS + Voice Lab], `Overview`, `Clients`, `Plugins`).
+   - **Native Rich Response Rendering (offline, zero WebView):**
+     - `MarkdownText.kt`: Streaming Markdown with syntax-highlighted fenced code blocks, callouts, task lists, and responsive GFM tables with `[View Chart | Show Table]` toggle.
+     - `MathRenderer.kt`: Block & inline LaTeX math renderer with `MathAxisLine` and expandable interactive `[Plot]` function graphs.
+     - `ChartAndDiagramRenderer.kt`: Animated Canvas bar/line/pie charts, mathematical function plots, and Mermaid flowcharts & sequence diagrams.
+   - **Multimodal & Voice Input:** Attachment picker dialog (`Files`, `Photos`, `Camera` via `FileProvider`, `Audio`, Gemma 4 `Video` validation), one-tap real-time chunked mic transcription into the chat composer, and inline assistant TTS playback (`Listen`).
+   - Hosts `ProviderService` (`FOREGROUND_SERVICE_SPECIAL_USE`, `START_STICKY`, `android:stopWithTask="false"`) and `RegisterClientActivity`.
+   - Hilt DI (`2.58`) wires all feature modules cleanly.
 
-## 3. Room Database Schema (8 Entities)
-Defined in `core/src/main/kotlin/com/uoai/core/database/Entities.kt`:
-1. `registered_clients` (`id`, `package_name`, `app_name`, `signing_certificate_digest`, `status`, `permissions_json`, `approved_at`, `last_connected_at`, `created_at`)
-2. `client_credentials` (`id`, `client_id`, `token_hash`, `created_at`, `revoked_at`) — **raw tokens are never stored**
-3. `inference_requests` (`id`, `client_id`, `model_id`, `request_status`, `request_json` [metadata only, no raw prompt content], `created_at`, `started_at`, `completed_at`, `error_message`)
-4. `models` (`id`, `model_name`, `model_version`, `model_path`, `model_format`, `quantization`, `file_size`, `installation_status`, `created_at`)
-5. `plugins` (`id`, `name`, `version`, `description`, `adapter_type`, `config_json`, `enabled`, `created_at`, `updated_at`)
-6. `plugin_tools` (`id`, `plugin_id`, `name`, `description`, `input_schema`, `execution_config`, `enabled`)
-7. `permissions` (`id`, `client_id`, `plugin_id`, `capability`, `granted`, `requires_confirmation`)
-8. `audit_logs` (`id`, `client_id`, `action`, `resource`, `status`, `details_json`, `created_at`)
+2. **`:core`**
+   - Shared domain entities, enums, configuration models, hardware/RAM profiler, Android Keystore `SecretVault` (`AES-256-GCM`), and structured API error envelopes.
+   - **Room v2 Database (`AppDatabase`, `MIGRATION_1_2`)** containing **10 entities**:
+     - Provider/API metadata (`8` tables): `registered_clients`, `client_credentials`, `inference_requests`, `models`, `plugins`, `plugin_tools`, `permissions`, `audit_logs`.
+     - Built-in Provider Chats (`2` tables): `chat_sessions`, `chat_messages` (cascade delete, indexed by `updated_at`, `session_id`, `order_index`).
+   - **Client Privacy Boundary:** External client app prompts and responses arriving over `/v1/chat/completions` are **never persisted** in the database—only request metadata (client ID, status, latency, token counts) is logged.
 
-## 4. Security Architecture
-- **Loopback Binding:** `KtorLocalHttpServer` hard-codes `host = "127.0.0.1"` and `port = 8765`.
-- **OS-Verified Caller Identity:** `RegistrationActivity` is launched via `startActivityForResult`. It reads `callingPackage` from the Android OS and verifies the package's `GET_SIGNING_CERTIFICATES` SHA-256 digest via `CallerIdentityResolver`. A package name in an intent extra or HTTP header is never trusted.
-- **Certificate Pinning per Package:** If an already-registered package name presents a different signing certificate digest, registration is denied (`CertificateMismatch`) and recorded in `audit_logs`.
-- **Credential Protection:** Issued tokens (`uoai_<256-bit base64url>`) are returned once to the approved client, stored by the client in Android Keystore-encrypted SharedPreferences (`TokenStore`), and stored by the provider only as a `SHA-256` hex digest in `client_credentials.token_hash`.
-- **Per-Client Policy Enforcement:** Each client has `ClientPermissions` (`chat`, `streaming`, `toolCalling`, `maxTokens`, `priority`) enforced on every `/v1/chat/completions` call.
-- **No Arbitrary Plugin Code Execution:** `PluginManager` only executes compiled `SafeToolHandler` implementations registered in code and enabled in Room.
+3. **`:inference`**
+   - **LiteRT-LM `0.19.1` Runtime (`LiteRtLmRuntimeAdapter`):** Exclusively runs `.litertlm` bundles (legacy MediaPipe / `.task` / Gemma 3 support has been removed).
+   - Supports **Gemma 4** (`gemma-4-e2b` Audio+Text, `gemma-4-e4b` Audio+Text, `gemma-4-12b`, `gemma-4-26b-a4b`, `gemma-4-31b`) and compact **Qwen** (`qwen3-0.6b`, `qwen3.5-0.8b`) models.
+   - Configurable hardware backend (`AUTO`, `CPU`, `GPU`, `NPU`), context window (`512`–`32,768`), max output tokens (up to `32,768`), and sampling (`temperature`, `top_p`, `top_k`).
+   - `ModelManager` + `ResumableFileDownloader` (Ktor OkHttp with HTTP Range resume, SHA-256 checksum verification, local `.litertlm` import).
+   - `InferenceScheduler`: single-worker sequential inference queue (`16` global / `4` per client), priority scheduling, and per-request cancellation.
+   - `ToolCallOrchestrator`: parses structured `<tool_call>` payloads for both client-owned `tools` and provider-owned `use_provider_tools`.
+
+4. **`:asr`**
+   - Multi-engine speech-to-text stack:
+     - **Direct Gemma 4 Multimodal (`gemma4`):** Passes raw audio directly into Gemma 4 E2B/E4B's Conformer audio encoder (preferred engine).
+     - **`whisper.cpp` (`whisper`):** JNI-compiled `libwhisper_jni.so` (`arm64-v8a`, ARMv8.2 FP16 + SDOT) supporting `tiny`, `base`, and `small` Q5_1 models across 99 languages.
+     - **Cactus 4.0 Hinglish (`cactus`):** 4-bit `akshar-v4`, `akshar-lite-v4`, and `shruti-hi` with Devanagari, Roman, or dual-script output.
+     - **Real-Time Mic Transcription:** `LiveAudioChunker` + `OrderedChunkProcessor` for streaming microphone speech directly into Chats and Voice Lab.
+     - **External Audio Inference Providers:** Pluggable HTTP routing to OpenAI-compatible audio/chat or Google Gemini multimodal endpoints with Keystore-encrypted API keys.
+   - Unified media decoder (`WAV`, raw `PCM`, `MP3`, `M4A`/`MP4`/`AAC`, `OGG`/`Opus`, `FLAC` -> 16 kHz mono PCM).
+
+5. **`:tts`**
+   - Offline neural TTS powered by **`sherpa-onnx` v2.0.3** + **`piper-phonemize` v1.6.1** (packaged via local Maven repo `tts/local-maven`).
+   - Trimmed `espeak-ng-data` keeping `en_dict`, `hi_dict`, `ml_dict`, and core phoneme tables to minimize APK/AAB size.
+   - 7 curated voice families: Piper Hindi (`Pratham`, `Priyamvada`, `Rohan`), Kokoro Multilingual v1.0 (`EN+HI`), Piper English US (`Lessac`), PocketTTS (zero-shot voice cloning), and Piper Malayalam (`Meera`).
+   - Hardware-aware RAM/VRAM compatibility matrix (`INT8` / `FP16` / `FP32`), bundled compressed mono MP3 voice previews (`tts_samples/`), and low-latency streaming `AudioTrack` playback.
+
+6. **`:provider-api`**
+   - Embedded Ktor CIO (`3.1.2`) server bound strictly to `127.0.0.1:8765`.
+   - Routes:
+     - Core LLM: `GET /v1/health`, `GET /v1/models`, `GET /v1/capabilities`, `POST /v1/chat/completions` (JSON + SSE), `POST /v1/cancel`.
+     - ASR & External Audio: `GET /v1/audio/status`, `GET /v1/audio/models`, `GET/POST/DELETE /v1/audio/providers`, `POST /v1/audio/transcriptions`, `POST /v1/audio/stream`, `POST /v1/audio/models/load`, `POST /v1/audio/models/unload`.
+     - TTS: `GET /v1/audio/tts/models`, `GET /v1/audio/tts/recommend`, `POST /v1/audio/speech`, `POST /v1/audio/tts/models/load`, `POST /v1/audio/tts/models/unload`.
+   - Enforces Bearer token verification, per-client permission checks, `2 MiB` max request body (LLM) / `25 MiB` upload cap (ASR), and `300 s` request timeout.
+
+7. **`:client-management`**
+   - `PackageManager` single-signer SHA-256 certificate verification + `callingPackage` inspection during `RegisterClientActivity`.
+   - Token generation (`uoai_<random>`), SHA-256 hashing before Room storage, per-client permission & token-cap enforcement, and instant revocation.
+
+8. **`:plugins`**
+   - Deterministic, offline-only provider tools (`calculator`, `device_info`) exposed when a client sets `use_provider_tools: true`.
+
+9. **`:sdk`**
+   - Standalone lightweight Android client library (`sdk-release.aar`, zero model weights or native libraries) providing Keystore-backed token storage, registration Intent helpers, preflight health/capability checks, streaming SSE `Flow`, cancellation, and auto-merged loopback `networkSecurityConfig` + R8 `consumer-rules.pro`.
+
+10. **`:android-integration` & `:sample-client`**
+    - `:android-integration` is retained in the repository for standalone Android integration helpers and is not bundled into `:provider-app`.
+    - `:sample-client` (optional module when present) demonstrates `:sdk` usage in an external client app.
+
+---
+
+## Persistent Service Lifecycle (`ProviderService`)
+
+- `ProviderService` runs as an Android foreground service (`FOREGROUND_SERVICE_SPECIAL_USE`) with **`START_STICKY`** and **`android:stopWithTask="false"`**.
+- Because UOAI Provider serves as a **shared local AI layer for other apps**, once a model is loaded and the API server is running, swiping away or closing the UOAI Provider UI keeps both the Ktor loopback server (`127.0.0.1:8765`) and the loaded LLM resident in memory.
+- Users retain full control via the persistent notification or the app's **Overview / Models** screens to explicitly stop the API server or unload models to reclaim RAM.
+- Client apps should still handle `ProviderNotRunningException` / `ModelNotReadyException` gracefully (e.g., after device reboot, manual stop, or OS low-memory kill) by offering a one-tap **Open Provider** action.
+
+---
+
+## Security & Trust Model
+
+- **Loopback Only:** Ktor binds strictly to `127.0.0.1:8765`; never reachable over Wi-Fi or cellular interfaces.
+- **OS-Verified Registration:** `RegisterClientActivity` reads `callingPackage` from the Android Binder/ActivityManager (`startActivityForResult`) and pins the caller's single-signer SHA-256 certificate. Multi-signer APKs and spoofed extras are rejected.
+- **Credential Hygiene:** Client Bearer tokens are returned once via `RESULT_OK` and stored only as SHA-256 hashes in Room. External audio provider API keys are encrypted in Android Keystore (`AES-256-GCM`) and never returned by API endpoints.
+- **Request Isolation:** `/v1/cancel` verifies that the authenticated client owns the target `request_id`.
+
+---
+
+## Build, Native Libraries & Release Optimization (`v1.0.2`)
+
+- **Target ABI:** `arm64-v8a` (`minSdk 26`, `targetSdk 36`, `compileSdk 36`, NDK `28.2.13676358`).
+- **16 KB Page-Size Compliance:** All 8 packaged native `.so` libraries are stripped and verified `0x4000` (16 KB) ELF `PT_LOAD` aligned for Android 15+/16 Play Store compatibility.
+- **App Size Optimization (`48.17 MB` -> `29.08 MB` `.aab`, `-39.6%`):**
+  - R8 fullMode code shrinking + resource shrinking (`isMinifyEnabled = true`, `isShrinkResources = true`).
+  - Launcher mipmaps converted to WebP; bundled TTS preview samples compressed to mono MP3; `espeak-ng-data` trimmed to active languages (`en`, `hi`, `ml` + core phoneme tables).
+  - Unused transitive native libraries (`libsherpa-onnx-c-api.so`, `libsherpa-onnx-cxx-api.so`) and desktop `jansi` artifacts excluded from packaging; `localeFilters = ["en"]`.
+- **Verification:** `27` unit test suites, `124` tests, `0` failures (`./gradlew testDebugUnitTest`).

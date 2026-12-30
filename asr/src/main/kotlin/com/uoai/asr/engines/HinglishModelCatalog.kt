@@ -34,6 +34,12 @@ enum class AsrEngineKind(
         shortLabel = "Shruti",
         subtitle = "29.5 MB · Apache-2.0 · Udgam Labs Hindi + English mixed-script ASR",
     ),
+    TINY_ASR(
+        id = "tinyasr",
+        displayName = "TinyASR (INT4 · GPL-3.0)",
+        shortLabel = "TinyASR",
+        subtitle = "30–39 MB/pack · ~44 MB RAM · Silero VAD + TinyLID + TinyPar",
+    ),
 }
 
 /** Output script formatting applied on top of canonical ASR transcripts. */
@@ -161,7 +167,7 @@ object HinglishModelCatalog {
         AsrEngineKind.AKSHAR_V4 -> AKSHAR_V4
         AsrEngineKind.AKSHAR_LITE_V4 -> AKSHAR_LITE_V4
         AsrEngineKind.SHRUTI_HI -> SHRUTI_HI
-        AsrEngineKind.WHISPER -> null
+        AsrEngineKind.WHISPER, AsrEngineKind.TINY_ASR -> null
     }
 
     /** Verified Android compatibility note for future Maya Transcribe evaluation. */

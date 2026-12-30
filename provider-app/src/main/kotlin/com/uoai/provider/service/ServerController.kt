@@ -6,6 +6,8 @@ import com.uoai.asr.AsrSettingsRepository
 import com.uoai.asr.audio.AudioDecoder
 import com.uoai.asr.engines.HinglishModelManager
 import com.uoai.asr.engines.SpeechEngineRegistry
+import com.uoai.asr.engines.TinyAsrEngine
+import com.uoai.asr.engines.TinyAsrModelManager
 import com.uoai.clients.ClientRegistry
 import com.uoai.core.database.AppDatabase
 import com.uoai.core.database.AuditLogEntity
@@ -35,6 +37,8 @@ class ServerController @Inject constructor(
     asrTempStore: AsrTempFileStore,
     speechEngineRegistry: SpeechEngineRegistry,
     hinglishModelManager: HinglishModelManager,
+    tinyAsrEngine: TinyAsrEngine,
+    tinyAsrModelManager: TinyAsrModelManager,
     externalAudioProviderRegistry: ExternalAudioProviderRegistry,
     externalAudioProviderClient: ExternalAudioProviderClient,
     ttsEngine: TtsEngine,
@@ -53,6 +57,8 @@ class ServerController @Inject constructor(
         asrTempStore = asrTempStore,
         speechEngineRegistry = speechEngineRegistry,
         hinglishModelManager = hinglishModelManager,
+        tinyAsrEngine = tinyAsrEngine,
+        tinyAsrModelManager = tinyAsrModelManager,
         externalProviderRegistry = externalAudioProviderRegistry,
         externalProviderClient = externalAudioProviderClient,
         ttsEngine = ttsEngine,
